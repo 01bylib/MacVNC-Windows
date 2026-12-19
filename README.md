@@ -1,63 +1,67 @@
-# MacVNC 0.2 · Windows 上的 Mac 远程桌面
+# MacVNC 0.2 · Control your Mac from Windows
 
-MacVNC 是一款用 C# 和 WPF 开发的 Windows 远程桌面客户端。开启 macOS 自带的屏幕共享后，就可以用 Mac 本机账户登录，在 Windows 上查看和操作远程桌面。
+**English** · [简体中文](README.zh-CN.md)
 
-[从源码构建](#从源码构建) · [界面与技术设计](docs/Design.md) · [验证记录与真机清单](docs/Verification.md)
+MacVNC is a Windows remote desktop client built with C# and WPF. It connects to the Screen Sharing service built into macOS. Sign in with your Mac username and password to view or control the desktop.
 
-**当前状态**　0.2 预览版已在真实 Mac 上成功建立远程会话。当前已知问题是画面帧率偏低。下一步将测量画面接收、解码和绘制各阶段耗时，再针对瓶颈优化。
+[Build from source](#build-from-source) · [First connection](#first-connection) · [Design notes (Chinese)](docs/Design.md) · [Test results (Chinese)](docs/Verification.md)
 
-![快速连接的 WPF 实际渲染](docs/home.png)
+**Preview status** — Version 0.2 has connected successfully to a physical Mac. Frame rates can be low. The next performance tests will measure how long the client spends receiving, decoding, and displaying frames.
 
-## 从源码构建
+![MacVNC connection window with address, username, and password fields](docs/home.png)
 
-使用 Windows 10/11 x64 和 .NET Framework 4.8 或更高的 4.x 运行时。在项目根目录打开 PowerShell，运行以下命令。
+## Build from source
+
+Use Windows 10 or 11 (x64) with .NET Framework 4.8 or a later 4.x release. Open PowerShell in the project root and run these commands.
 
 ```powershell
 .\build.ps1
 .\dist\MacVNC-0.2.exe
 ```
 
-构建脚本调用系统 C# 编译器，生成单文件客户端。仓库只跟踪源码、测试、文档和资源，`dist` 中的构建产物不随源码提交。
+The build script uses the C# compiler included with .NET Framework and produces a single executable. The repository excludes generated files in `dist`.
 
-## 首次使用
+## First connection
 
-1. 在已更新安全补丁的 Mac 上，打开「系统设置 → 通用 → 共享 → 屏幕共享」，点按信息按钮。若已使用「远程管理」，请在该项下设置。两项不能同时开启。参见 [Apple 屏幕共享设置](https://support.apple.com/zh-cn/guide/mac-help/mh11848/mac)。
-2. 在屏幕共享的「允许访问」列表中确认你的 Mac 账户有权限。**默认账户模式无需设置 VNC 专用密码**。使用平时登录这台 Mac 的用户名和登录密码。推荐使用本机账户短名称，参见 [Apple 账户名称说明](https://support.apple.com/zh-cn/guide/mac-help/mh35548/mac)。
-3. 在 Windows 10/11 x64、.NET Framework 4.8 或更高的 4.x 运行时上打开 `dist\MacVNC-0.2.exe`。填写 Mac 的 IP 地址或主机名，保持[默认 TCP 端口 5900](https://support.apple.com/zh-cn/guide/mac-help/mchl67d5398b/27/mac/27)，填写用户名与登录密码后点击「连接」。已有设备地址可直接从「我的设备」中选取。
+The app currently uses Simplified Chinese. The steps below include the labels you’ll see on screen.
 
-**连接安全**　Mac 账户模式采用 Apple Remote Desktop 的 ARD 30 认证，仅对登录数据加密。该模式不能验证服务器身份，也不加密后续桌面和按键。仅在可信设备和网络间使用，优先通过受控 VPN 或已验证的加密隧道访问。切勿把 5900 映射到公网。
+1. On the Mac, install the latest security updates. Open **System Settings → General → Sharing**, turn on **Screen Sharing**, and click its info button. If you already use Remote Management, configure access there. macOS allows only one of these services at a time. See [Apple’s Screen Sharing guide](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac).
+2. Under **Allow access for**, make sure your Mac account has permission. **You don’t need a separate VNC password for the default login mode.** Use your Mac login password and preferably your [short account name](https://support.apple.com/guide/mac-help/if-you-forgot-your-user-or-account-name-mh35548/mac).
+3. On Windows, open `dist\MacVNC-0.2.exe`. Enter the Mac’s IP address or hostname in **Mac 地址**, or select a saved address under **我的设备** (My Devices). Leave **端口** (Port) at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port. Enter your username in **用户名** and password in **登录密码**, then click **连接** (Connect).
 
-**兼容模式**　只有已经配置了独立 VNC 密码的服务器才需要点「改用 VNC 密码」。仅在此模式下使用 1 至 8 位可打印 ASCII 专用密码，切勿输入 Mac 系统密码。客户端不会自动降级或使用其他认证方式重试。参见 [Apple 对传统 VNC 的提醒](https://support.apple.com/zh-cn/guide/remote-desktop/apde0dd523e/mac)。
+**Connection security** — Mac account mode uses Apple Remote Desktop authentication (ARD, security type 30). It encrypts the login credentials. It does not verify the server’s identity or encrypt subsequent screen updates and keystrokes. Connect only to trusted devices over trusted networks. Prefer a VPN or a verified encrypted tunnel. Never expose port 5900 directly to the internet.
 
-## 操作
+**Legacy VNC mode** — Choose **改用 VNC 密码** (Use VNC password) only for a server that already has a dedicated VNC password. This mode accepts 1–8 printable ASCII characters. Never enter your Mac login password in this mode. MacVNC won’t automatically retry with a different authentication method. See [Apple’s VNC security guidance](https://support.apple.com/guide/remote-desktop/apde0dd523e/mac).
 
-| 目标 | 操作 |
+## Session controls
+
+| Task | How to do it |
 | --- | --- |
-| 保存常用 Mac | 勾选「保存设备地址」后成功收帧，或在「我的设备」中手动添加、编辑和移除 |
-| 只看画面 | 连接前或工具栏开启「仅查看」。切回控制后点一下桌面可恢复键盘焦点 |
-| 复制与粘贴 | 在 Mac 内部按左 Ctrl+C / V。默认把左 Ctrl 映射到 Command，右 Ctrl 保留 Control。可取消映射 |
-| 使用 Option | 按 Alt。键位按美式布局处理，中文输入请在远端 Mac 上切换输入法 |
-| 显示比例 | 默认等比适应，点击「原始大小」后可拖动滚动条查看像素细节 |
-| 窗口管理 | F11 切换全屏，保留会话工具栏。「断开」返回表单。连接等待时按 Esc 可取消 |
+| Save a Mac | Select **保存设备地址** to save the address after the first frame arrives. You can also add, edit, and remove entries under **我的设备**. |
+| View without controlling | Enable **仅查看** (View only) before connecting or in the session toolbar. After turning it off, click the remote desktop to restore keyboard focus. |
+| Copy and paste within macOS | Use left Ctrl+C and left Ctrl+V. Left Ctrl maps to Command by default. Right Ctrl remains Control. Clear **Ctrl → ⌘** in the toolbar to disable the mapping. |
+| Use Option or type in Chinese | Alt maps to Option. The client assumes a US keyboard layout. For Chinese text, switch the input source on the Mac. |
+| Adjust the display | The desktop fits the window by default. Click **原始大小** (Actual size) to view individual pixels and scroll around the desktop. |
+| Manage a session | F11 toggles full screen and keeps the toolbar visible. **断开** (Disconnect) returns to the connection form. Esc cancels a pending connection. |
 
-保存的名称、地址、端口和查看偏好位于 `%LOCALAPPDATA%\MacVNC\devices.json`。用户名和密码不会写入文件。应用不扫描网络，不后台重连，也不同步 Windows 剪贴板。单个窗口同时连接一台 Mac。
+MacVNC stores device names, addresses, ports, and view-only preferences in `%LOCALAPPDATA%\MacVNC\devices.json`. It never saves usernames or passwords to that file. Each window connects to one Mac at a time. The client does not scan the network, reconnect in the background, or sync the Windows clipboard.
 
-## 常见问题
+## Troubleshooting
 
-- **提示找不到主机**　优先使用 Mac「系统设置 → 网络」中当前网络接口的 IP 地址。主机名依赖 Windows 的名称解析能力。地址栏只填主机，端口单独填。
-- **Mac 账户验证失败**　确认连接的是正确的 Mac。用该 Mac 的本地账户短名称和登录密码，检查共享的「允许访问」列表。账户名与密码各限 63 个 UTF-8 字节，超长输入会被拒绝，不会被截断。
-- **未提供 ARD 30**　确认地址和端口对应 Apple 屏幕共享服务。若远端仅支持其他安全类型，本版不能用 Mac 账户接入。请勿将系统密码填进 VNC 专用密码框。
-- **连接中断**　检查 Mac 是否休眠、网络是否可达、共享是否开启。当前版本保留目标地址，需手动重新输入密码。
-- **高分辨率操作延迟**　使用有线网络或降低 Mac 端显示分辨率。本地缩放只改变显示效果，不改变网络传输量。
+- **Host not found** — Try the IP address of the active connection under **System Settings → Network** on the Mac. Hostnames depend on Windows name resolution. Enter the port in its own field.
+- **Mac account rejected** — Check the destination, short account name, login password, and Screen Sharing access list. Both username and password have a limit of 63 UTF-8 bytes each. The client rejects longer values without truncating them.
+- **ARD 30 unavailable** — Check that the address and port point to Apple Screen Sharing. Mac account login requires the server to offer security type 30. Never enter your system password in the legacy VNC field.
+- **Connection interrupted** — Check that the Mac is awake, reachable, and still sharing its screen. The address stays in the form. Enter the password again to reconnect.
+- **Lag at high resolutions** — Try a wired connection or lower the Mac’s display resolution. Scaling the image on Windows leaves the amount of network traffic unchanged.
 
-## 开发与测试
+## Development and testing
 
-可用 Visual Studio 打开 `MacVNC.csproj`，建议安装 .NET Framework 4.8 Targeting Pack。回环协议测试需要 Node.js（已验证 v24），客户端本身无需 Node.js。
+Open `MacVNC.csproj` in Visual Studio with the .NET Framework 4.8 Targeting Pack installed. The loopback tests require Node.js (tested with v24). The client itself has no Node.js dependency.
 
 ```powershell
 .\build.ps1 -Test
 ```
 
-该命令构建客户端并运行测试，测试程序和 WPF 界面渲染图保存在 `build\` 中。客户端运行期间可用 `.\build.ps1 -TestOnly` 单独运行测试。
+This command builds the client and runs the tests. The test executable and WPF screenshots go in `build\`. To run tests while the client is open, use `.\build.ps1 -TestOnly`.
 
-当前构建未签名。跨版本兼容性和帧率基准仍待验证。
+The preview build is unsigned. Compatibility across macOS versions and frame rate benchmarks are still pending.
