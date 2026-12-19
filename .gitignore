@@ -1,0 +1,23 @@
+/dist/
+/build/*
+!/build/Icon.ps1
+/.vs/
+/bin/
+/obj/
+*.user
+*.suo
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+devices.json
+devices.json.lock
+*.pfx
+*.p12
+*.key
+*.pem
+*.log
+*.userprefs
+Thumbs.db
+.DS_Store

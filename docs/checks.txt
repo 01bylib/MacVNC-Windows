@@ -1,0 +1,103 @@
+OK Render home
+OK Render compact
+OK Render guide
+OK Render compact-guide
+OK Render edit
+OK Address book round trip
+OK Render devices
+OK Render viewer
+OK Render native
+OK Reject URLs
+OK Port limit
+OK IPv6 address
+OK Rename saved target
+OK Merge edits across windows
+OK Reject stale overwrite
+OK Remove saved target
+OK Mac modifiers
+OK US layout text
+OK Scaled pointer and edges
+OK Frame allocation cap
+OK Rectangle bounds
+OK Unadvertised encoding
+OK Hextile mixed subrectangles
+OK Tile bounds
+OK Overlapping CopyRect
+OK Truncated input
+OK Mac login by default
+OK Missing username
+OK Missing Mac password
+OK Mac credential length checked in UTF-8 bytes
+OK Discard credentials before switching authentication modes
+OK Render legacy
+OK Return to account mode with no VNC secret
+OK Account submission clears field
+OK Mac account negotiates RFB 3.8
+OK No fallback to VNC password or None
+OK Account result unsupported
+OK No unintended account persistence
+OK Account submission clears field
+OK Mac account negotiates RFB 3.8
+OK Select Apple account authentication
+OK Reject invalid DH length without a response
+OK Account result badsize
+OK No unintended account persistence
+OK Account submission clears field
+OK Mac account negotiates RFB 3.8
+OK Select Apple account authentication
+OK Independent Node/OpenSSL ARD fixture, UTF-8 and long password, 256 bytes
+OK Account result denied
+OK No unintended account persistence
+OK Account submission clears field
+OK Mac account negotiates RFB 3.8
+OK Select Apple account authentication
+OK Independent Node/OpenSSL ARD fixture, UTF-8 and long password, 128 bytes
+OK Shared session after ARD
+OK First request after Mac login
+OK Mac account login to WPF first frame
+OK Mac username and password absent from saved device
+OK Account result ok
+OK No unintended account persistence
+OK No silent password truncation
+OK Pending, cleared secret
+OK Negotiation 003.889
+OK VNC authentication fixture
+OK Share existing session
+OK Requested BGR32
+OK Encoding list and DesktopSize
+OK Initial frame request
+OK WPF first frame
+OK View-only retained
+OK Only endpoint persisted on success
+OK Incremental request
+OK View-only rejects key events
+OK Control mode forwards key events
+OK Re-entering view-only releases held Command
+OK Partial update preserves adjacent pixels
+OK DesktopSize and full refresh
+OK Return to form ok
+OK No unintended persistence
+OK Pending, cleared secret
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Return to form denied
+OK No unintended persistence
+OK Pending, cleared secret
+OK Negotiation 003.007
+OK Return to form noauth
+OK No unintended persistence
+OK Pending, cleared secret
+OK Cancel interrupts read
+OK Return to form cancel
+OK No unintended persistence
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Share existing session
+OK Requested BGR32
+OK Encoding list and DesktopSize
+OK Initial frame request
+OK Ordered mouse and keyboard packets
+OK Continue refreshing after input
+PASS 102 checks

@@ -1,0 +1,48 @@
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <ProjectGuid>{2C05CA67-C051-40E6-B7AD-8245986BA184}</ProjectGuid>
+    <RootNamespace>MacVNC</RootNamespace>
+    <AssemblyName>MacVNC</AssemblyName>
+    <OutputType>WinExe</OutputType>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <PlatformTarget>x64</PlatformTarget>
+    <CodePage>65001</CodePage>
+    <OutputPath>build\bin\$(Configuration)\</OutputPath>
+    <BaseIntermediateOutputPath>build\obj\</BaseIntermediateOutputPath>
+    <ApplicationManifest>src\app.manifest</ApplicationManifest>
+    <ApplicationIcon>assets\MacVNC.ico</ApplicationIcon>
+    <StartupObject>MacVNC.Shell</StartupObject>
+    <DebugSymbols Condition=" '$(Configuration)' == 'Debug' ">true</DebugSymbols>
+    <DebugType Condition=" '$(Configuration)' == 'Debug' ">full</DebugType>
+    <Optimize Condition=" '$(Configuration)' == 'Release' ">true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System"/>
+    <Reference Include="System.Core"/>
+    <Reference Include="System.Xml"/>
+    <Reference Include="System.Runtime.Serialization"/>
+    <Reference Include="System.Xaml"/>
+    <Reference Include="WindowsBase"/>
+    <Reference Include="PresentationCore"/>
+    <Reference Include="PresentationFramework"/>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="src\AddressBook.cs"/>
+    <Compile Include="src\AppleKeyAgreement.cs"/>
+    <Compile Include="src\Login.cs"/>
+    <Compile Include="src\Framebuffer.cs"/>
+    <Compile Include="src\RfbClient.cs"/>
+    <Compile Include="src\Shell.cs"/>
+    <Compile Include="src\Viewer.cs"/>
+    <EmbeddedResource Include="src\Shell.xaml"><LogicalName>Shell.xaml</LogicalName></EmbeddedResource>
+    <EmbeddedResource Include="assets\Night.png"><LogicalName>Night.png</LogicalName></EmbeddedResource>
+    <EmbeddedResource Include="assets\MacVNC.ico"><LogicalName>MacVNC.ico</LogicalName></EmbeddedResource>
+    <None Include="src\app.manifest"/>
+    <None Include="build.ps1"/>
+    <None Include="README.md"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
+</Project>

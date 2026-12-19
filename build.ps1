@@ -1,0 +1,32 @@
+param([switch]$Test, [switch]$TestOnly)
+$ErrorActionPreference = 'Stop'
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+    $csc = Join-Path $fx 'csc.exe'
+    if (!(Test-Path -LiteralPath $csc)) { throw 'Install .NET Framework 4.8 (64-bit Windows).' }
+    if (!(Test-Path -LiteralPath '.\assets\MacVNC.ico')) { & '.\build\Icon.ps1' }
+    New-Item -ItemType Directory -Path dist -Force | Out-Null
+    $common = @('/nologo','/optimize+','/platform:x64','/codepage:65001',
+        "/reference:$fx\WPF\WindowsBase.dll","/reference:$fx\WPF\PresentationCore.dll",
+        "/reference:$fx\WPF\PresentationFramework.dll","/reference:$fx\System.Xaml.dll",
+        "/reference:$fx\System.Runtime.Serialization.dll",
+        '/resource:src\Shell.xaml,Shell.xaml','/resource:assets\Night.png,Night.png',
+        '/resource:assets\MacVNC.ico,MacVNC.ico','/win32icon:assets\MacVNC.ico',
+        '/win32manifest:src\app.manifest')
+    if (!$TestOnly) {
+        & $csc @common '/target:winexe' '/out:dist\MacVNC-0.2.exe' 'src\*.cs'
+        if ($LASTEXITCODE) { throw 'Compile failed' }
+        Write-Host 'Built dist\MacVNC-0.2.exe'
+    }
+    if ($Test -or $TestOnly) {
+        $env:MACVNC_TEST_NODE = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        & $csc @common '/target:exe' '/main:MacVNC.Smoke' '/out:build\Smoke.exe' 'src\*.cs' 'tests\*.cs'
+        if ($LASTEXITCODE) { throw 'Test compile failed' }
+        & '.\build\Smoke.exe'
+        if ($LASTEXITCODE) { throw 'Test failed' }
+    }
+}
+finally {
+    Pop-Location
+}
