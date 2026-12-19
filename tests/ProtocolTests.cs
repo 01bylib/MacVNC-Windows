@@ -115,12 +115,18 @@ namespace MacVNC
                     fmt[13] == 31 && fmt[14] == 11 && fmt[15] == 5, "RGB565 negotiated");
             else Check(fmt[0] == 0 && fmt[4] == 32 && fmt[6] == 0 && fmt[7] == 1 && fmt[14] == 16,
                 "Requested BGR32");
-            var enc = wire.Take(mode == "compatible" ? 20 : 28);
+            var enc = wire.Take(mode == "compatible" ? 20 : 32);
             if (mode == "compatible")
                 Check(enc[3] == 4 && enc[11] == 5 && enc[19] == 33, "Legacy encoding list");
-            else Check(enc[0] == 2 && enc[3] == 6 && enc[11] == 6 && enc[15] == 16 && enc[27] == 33,
-                "Zlib, ZRLE and DesktopSize advertised");
+            else Check(enc[0] == 2 && enc[3] == 7 && enc[11] == 6 && enc[15] == 16 && enc[27] == 33 &&
+                enc[28] == 255 && enc[29] == 255 && enc[30] == 254 && enc[31] == 199,
+                "Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised");
             Expect(wire,new byte[]{3,0,0,0,0,0,0,3,0,2}, "Initial frame request");
+            if (mode == "continuous")
+            {
+                Send(stream,150);
+                Expect(wire,new byte[]{150,1,0,0,0,0,0,3,0,2}, "Enable push on server confirmation");
+            }
             Send(stream, 2, 3,0,0,0,0,0,0,2,65,66); // Bell and unsolicited clipboard
             if (mode == "smooth")
             {
@@ -198,8 +204,11 @@ namespace MacVNC
                         Check(bytes[0] == 1 && bytes[20] == 16, "Partial update preserves adjacent pixels");
                         wire.Take(10);
                         Send(stream,0,0,0,1, 0,0,0,0,0,5,0,4, 255,255,255,33);
-                        PumpUntil(() => ((BitmapSource)shell.Get<Image>("Screen").Source).PixelWidth == 5);
                         Expect(wire,new byte[]{3,0,0,0,0,0,0,5,0,4}, "DesktopSize and full refresh");
+                        Send(stream, 0,0,0,1, 0,0,0,0,0,5,0,4, 0,0,0,0);
+                        Send(stream, new byte[80]);
+                        wire.Take(10);
+                        PumpUntil(() => ((BitmapSource)shell.Get<Image>("Screen").Source).PixelWidth == 5);
                     }
                 }
                 PumpUntil(() => shell.Get<StackPanel>("Form").Visibility == Visibility.Visible);

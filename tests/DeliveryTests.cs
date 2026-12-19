@@ -83,6 +83,8 @@ namespace MacVNC
             CheckHextileSpans(4);
             CheckMailbox();
             CheckMotion();
+            CheckPacing();
+            CheckMode("continuous",0);
             CheckMode("smooth",1);
             CheckMode("compatible",2);
         }
@@ -167,6 +169,71 @@ namespace MacVNC
             output.Close();
         }
 
+        static void CheckPacing()
+        {
+            // A 1 kHz counter has a fractional number of ticks per frame.
+            var clock = new FrameClock(1000);
+            clock.Presented(0, 0);
+            Check(clock.Due == 17, "First deadline rounds up, not down");
+            for (int i = 1; i < 60000; i++)
+                clock.Presented(clock.Due + i%3, clock.Due);
+            Check(clock.Due == 1000000, "60 Hz without cumulative drift over 1000 seconds");
+            clock.Presented(clock.Due + 500, clock.Due);
+            Check(clock.Due == 1000517, "Do not burst after a stall");
+            var jitter = new FrameClock(60000);
+            int[] delay = { 0,5,2,7,4,1,6,3 };
+            for (int i = 0; i < 600; i++)
+            {
+                long arrival = 1000*i + 60*delay[i%delay.Length];
+                jitter.Presented(Math.Max(arrival,jitter.Due), arrival);
+                if (i >= 3 && jitter.Due != 1000*(i+1)+420) throw new Exception("Unstable jitter phase");
+            }
+            Check(true, "Settle on 60 Hz under 0-7 ms of network jitter");
+
+            int attempts = 0;
+            var cancelled = new FramePacer(shell.Dispatcher, () => { attempts += 100; return true; });
+            cancelled.Notify();
+            cancelled.Dispose();
+            using (var pacer = new FramePacer(shell.Dispatcher, () => ++attempts >= 2))
+            {
+                pacer.Notify();
+                PumpUntil(() => attempts >= 2);
+                Check(attempts == 2, "Busy bitmap retries and stale session notification is cancelled");
+            }
+        }
+
+        static void CheckPush(NetworkStream stream, Wire wire, BitmapSource image)
+        {
+            byte[] pixels = new byte[24];
+            Send(stream, 0,0,0,0); // empty update
+            for (int i = 1; i <= 60; ++i)
+                Send(stream, 0,0,0,1, 0,(byte)(i%3),0,0,0,1,0,1, 0,0,0,0, (byte)i,0,0,0);
+            PumpUntil(() => { image.CopyPixels(pixels,12,0); return pixels[0] == 60; });
+            Check(pixels[4] == 58 && pixels[8] == 59 && pixels[12] == 10, "Server push merges partial changes");
+            var status = shell.Get<TextBlock>("Resolution");
+            PumpUntil(() => status.Text.Contains("iB/s"));
+            Check(status.Text.Contains("/60 FPS") && status.ToolTip.ToString().Contains("连续推送") &&
+                status.ToolTip.ToString().Contains("解码"), "Show actual FPS, target, decoder rate and push mode");
+
+            Send(stream,0,0,0,1, 0,0,0,0,0,5,0,4, 255,255,255,33);
+            Expect(wire,new byte[]{150,1,0,0,0,0,0,5,0,4}, "Push region follows resize without per-frame polling");
+            Expect(wire,new byte[]{3,0,0,0,0,0,0,5,0,4}, "Request full refresh during push");
+            PumpUntil(() => status.Text.Contains("  0/60 FPS"));
+            Check(shell.Get<Image>("Screen").Source == image, "Hold last image on empty or size-only update");
+            var replacement = new byte[80];
+            replacement[0] = 77;
+            Send(stream, 0,0,0,1, 0,0,0,0,0,5,0,4, 0,0,0,0);
+            Send(stream, replacement);
+            PumpUntil(() => ((BitmapSource)shell.Get<Image>("Screen").Source).PixelWidth == 5);
+            Send(stream,150);
+            Expect(wire,new byte[]{3,1,0,0,0,0,0,5,0,4}, "Resume incremental updates when push ends");
+            Send(stream, 0,0,0,1, 0,1,0,0,0,1,0,1, 0,0,0,0, 88,0,0,0);
+            Expect(wire,new byte[]{3,1,0,0,0,0,0,5,0,4}, "Pull prefetch restored");
+            var next = (BitmapSource)shell.Get<Image>("Screen").Source;
+            PumpUntil(() => { next.CopyPixels(replacement,20,0); return replacement[4] == 88; });
+            Check(replacement[0] == 77, "Post-push display preserves new desktop pixels");
+        }
+
         static void CheckMode(string mode, int index)
         {
             var listener = new TcpListener(IPAddress.Loopback,0);
@@ -192,6 +259,7 @@ namespace MacVNC
                     var image = (BitmapSource)shell.Get<Image>("Screen").Source;
                     Check(image != null && image.Format == (index == 1 ? PixelFormats.Bgr565 : PixelFormats.Bgr32),
                         "WPF mode " + mode);
+                    if (index == 0) CheckPush(stream, wire, image);
                     if (index == 1)
                     {
                         byte[] bytes = new byte[12];
@@ -201,8 +269,10 @@ namespace MacVNC
                         Send(stream,Packet("kmcAAAAA//8="));
                         PumpUntil(() => { image.CopyPixels(bytes,6,0); return bytes[8]==31; });
                         Check(bytes[1]==248 && bytes[10]==255, "RGB565 partial update");
-                        PumpUntil(() => shell.Get<TextBlock>("Resolution").Text.Contains("FPS"));
-                        Check(shell.Get<TextBlock>("Resolution").Text.Contains("iB/s"), "Live throughput counter");
+                        var status = shell.Get<TextBlock>("Resolution");
+                        PumpUntil(() => status.Text.Contains("iB/s"));
+                        Check(status.Text.Contains("/60 FPS") && status.ToolTip.ToString().Contains("增量请求"),
+                            "Live throughput counter and default pull mode");
                         // Stop pumping WPF while the reader processes a burst of disjoint changes.
                         wire.Take(10);
                         for (int i = 0; i < 60; ++i)

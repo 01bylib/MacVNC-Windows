@@ -64,7 +64,7 @@ OK Negotiation 003.889
 OK VNC authentication fixture
 OK Share existing session
 OK Requested BGR32
-OK Zlib, ZRLE and DesktopSize advertised
+OK Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised
 OK Initial frame request
 OK WPF first frame
 OK View-only retained
@@ -96,7 +96,7 @@ OK Selected password type
 OK VNC authentication fixture
 OK Share existing session
 OK Requested BGR32
-OK Zlib, ZRLE and DesktopSize advertised
+OK Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised
 OK Initial frame request
 OK Prefetch before display callback
 OK Ordered mouse and keyboard packets
@@ -128,18 +128,40 @@ OK Next notification after presentation
 OK Resize replaces queued dimensions
 OK Bounded dirty list
 OK Motion coalescing preserves drag and scroll
+OK First deadline rounds up, not down
+OK 60 Hz without cumulative drift over 1000 seconds
+OK Do not burst after a stall
+OK Settle on 60 Hz under 0-7 ms of network jitter
+OK Busy bitmap retries and stale session notification is cancelled
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Share existing session
+OK Requested BGR32
+OK Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised
+OK Initial frame request
+OK Enable push on server confirmation
+OK WPF mode continuous
+OK Server push merges partial changes
+OK Show actual FPS, target, decoder rate and push mode
+OK Push region follows resize without per-frame polling
+OK Request full refresh during push
+OK Hold last image on empty or size-only update
+OK Resume incremental updates when push ends
+OK Pull prefetch restored
+OK Post-push display preserves new desktop pixels
 OK Negotiation 003.008
 OK Selected password type
 OK VNC authentication fixture
 OK Share existing session
 OK RGB565 negotiated
-OK Zlib, ZRLE and DesktopSize advertised
+OK Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised
 OK Initial frame request
 OK Next request received before pixel payload
 OK WPF mode smooth
 OK Odd-width RGB565 frame
 OK RGB565 partial update
-OK Live throughput counter
+OK Live throughput counter and default pull mode
 OK UI catches up after 60 updates without losing changed or unchanged pixels
 OK Negotiation 003.008
 OK Selected password type
@@ -149,4 +171,4 @@ OK Requested BGR32
 OK Legacy encoding list
 OK Initial frame request
 OK WPF mode compatible
-PASS 151 checks
+PASS 173 checks

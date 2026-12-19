@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("MacVNC")]
 [assembly: AssemblyDescription("Windows 远程桌面客户端")]
-[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacVNC
@@ -34,6 +34,7 @@ namespace MacVNC
         string page = "Form";
         string previous;
         RfbClient session;
+        FramePacer pacer;
         TextBox host, port, alias, username;
         PasswordBox password;
         CheckBox remember, readOnly;
@@ -64,7 +65,7 @@ namespace MacVNC
 
         public Shell(string path)
         {
-            Title = "MacVNC 0.3";
+            Title = "MacVNC 0.4";
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = Math.Min(1060, SystemParameters.WorkArea.Width);
             Height = Math.Min(704, SystemParameters.WorkArea.Height);
@@ -128,6 +129,7 @@ namespace MacVNC
             SizeChanged += delegate { Layout(ActualWidth, ActualHeight); };
             Closed += delegate
             {
+                StopPacing();
                 statsTimer.Stop();
                 if (session != null) { session.Dispose(); session = null; }
             };
@@ -324,19 +326,10 @@ namespace MacVNC
             {
                 if (session == current) LabelText("Status", message);
             }));
-            Action present = null;
-            present = () =>
+            pacer = new FramePacer(Dispatcher, () =>
             {
-                if (session != current) return;
-                if (!current.Frames.TryPresent(TryDisplayFrame))
-                {
-                    // Retry on the next UI tick rather than blocking on WPF's render thread.
-                    var retry = new DispatcherTimer(DispatcherPriority.Input, Dispatcher);
-                    retry.Interval = TimeSpan.FromMilliseconds(8);
-                    retry.Tick += delegate { retry.Stop(); present(); };
-                    retry.Start();
-                    return;
-                }
+                if (session != current) return true;
+                if (!current.Frames.TryPresent(TryDisplayFrame)) return false;
                 if (page == "Pending")
                 {
                     if (remember.IsChecked == true && book != null)
@@ -348,8 +341,9 @@ namespace MacVNC
                     }
                     StartViewer(d);
                 }
-            };
-            current.Updated += () => Dispatcher.BeginInvoke(DispatcherPriority.Input, present);
+                return true;
+            });
+            current.Updated += pacer.Notify;
             current.Ended += message => Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (session == current) EndSession(message);
@@ -357,8 +351,16 @@ namespace MacVNC
             current.Start(d, login);
         }
 
+        void StopPacing()
+        {
+            if (pacer == null) return;
+            pacer.Dispose();
+            pacer = null;
+        }
+
         public void EndSession(string reason)
         {
+            StopPacing();
             StopViewer();
             if (session != null) session.Dispose();
             session = null;

@@ -1,4 +1,4 @@
-# MacVNC 0.3 · Control your Mac from Windows
+# MacVNC 0.4 · Control your Mac from Windows
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -6,7 +6,7 @@ MacVNC is a Windows remote desktop client built with C# and WPF. It connects to 
 
 [Build from source](#build-from-source) · [First connection](#first-connection) · [Design notes (Chinese)](docs/Design.md) · [Test results (Chinese)](docs/Verification.md)
 
-**What’s new in 0.3** — The client requests the next update while the current one arrives, redraws changed regions and combines pending mouse moves. Try **流畅** (Smooth) on a slow connection. Version 0.2 connected to a physical Mac. The [0.3 measurements](docs/Verification.md) come from local simulations. Real Mac frame rates are still unverified.
+**What’s new in 0.4** — All display modes now target **60 FPS**. The client evens out small variations in arrival times and combines pending updates. In a [local 1080p test](docs/Verification.md), 60 incoming updates per second yielded 60.00 bitmap writes per second. A physical Mac has yet to be tested with 0.4.
 
 ![MacVNC connection window with address, username, and password fields](docs/home.png)
 
@@ -16,7 +16,7 @@ Use Windows 10 or 11 (x64) with .NET Framework 4.8 or a later 4.x release. Open 
 
 ```powershell
 .\build.ps1
-.\dist\MacVNC-0.3.exe
+.\dist\MacVNC-0.4.exe
 ```
 
 The build script uses the C# compiler included with .NET Framework and produces a single executable. The repository excludes generated files in `dist`.
@@ -27,7 +27,7 @@ The app currently uses Simplified Chinese. The steps below include the labels yo
 
 1. On the Mac, install the latest security updates. Open **System Settings → General → Sharing**, turn on **Screen Sharing**, and click its info button. If you already use Remote Management, configure access there. macOS allows only one of these services at a time. See [Apple’s Screen Sharing guide](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac).
 2. Under **Allow access for**, make sure your Mac account has permission. **You don’t need a separate VNC password for the default login mode.** Use your Mac login password and preferably your [short account name](https://support.apple.com/guide/mac-help/if-you-forgot-your-user-or-account-name-mh35548/mac).
-3. On Windows, open `dist\MacVNC-0.3.exe`. Enter the Mac’s IP address or hostname in **Mac 地址**, or select a saved address under **我的设备** (My Devices). Leave **端口** (Port) at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port. Enter your username in **用户名** and password in **登录密码**, then click **连接** (Connect).
+3. On Windows, open `dist\MacVNC-0.4.exe`. Enter the Mac’s IP address or hostname in **Mac 地址**, or select a saved address under **我的设备** (My Devices). Leave **端口** (Port) at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port. Enter your username in **用户名** and password in **登录密码**, then click **连接** (Connect).
 
 **Connection security** — Mac account mode uses Apple Remote Desktop authentication (ARD, security type 30). It encrypts the login credentials. It does not verify the server’s identity or encrypt subsequent screen updates and keystrokes. Connect only to trusted devices over trusted networks. Prefer a VPN or a verified encrypted tunnel. Never expose port 5900 directly to the internet.
 
@@ -43,7 +43,13 @@ Choose a mode between **保存设备地址** and **仅查看** before connecting
 | **流畅** (Smooth) | For slow scrolling or delayed dragging on a limited connection. RGB565 uses two bytes per raw pixel instead of four. Color gradients can show banding. |
 | **兼容** (Compatible) | If you see a blank screen or incorrect colors, reconnect with the 0.2 encoding list and 32-bit pixels. This mode requests the next update after decoding the current one. |
 
-The server chooses the encoding. Hover over the resolution in the session toolbar to see the mode and last encoding. **FPS** counts updates submitted to WPF per second. A static desktop can show zero. **KiB/s** or **MiB/s** shows incoming data per second.
+### Reading the frame rate
+
+The toolbar shows **actual / target FPS** and the incoming data rate. For example, **48/60 FPS** means the client submitted about 48 updates per second to WPF. The target is 60. A static desktop can show zero. The client keeps the last image on screen without counting it again.
+
+Hover over the resolution to see the encoding, decoded updates per second, and whether the server is pushing changes or answering incremental requests. The client enables [continuous updates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#enablecontinuousupdates) only after the server confirms support. Compatible mode always uses requests.
+
+If the decoded rate stays below 60 during continuous motion, try **流畅** (Smooth) or reduce the Mac’s resolution. Actual performance depends on the Mac, network, Windows decoding and rendering, and the monitor. A client-side target cannot guarantee 60 distinct remote frames per second.
 
 ## Session controls
 
@@ -76,6 +82,6 @@ Open `MacVNC.csproj` in Visual Studio with the .NET Framework 4.8 Targeting Pack
 
 This command builds the client and runs the tests. The test executable and WPF screenshots go in `build\`. To run tests while the client is open, use `.\build.ps1 -TestOnly`.
 
-Run `.\build.ps1 -Benchmark` to measure local decoding, bitmap writes and the timing of update requests. With Node.js installed, the benchmark also replays a compressed sample of the connection window at both color depths. It never captures your desktop.
+Run `.\build.ps1 -Benchmark` to test 1080p frame pacing with 120, 60 and 30 updates per second, including a 60 Hz test with network jitter. It also measures local decoding, bitmap writes and the timing of update requests. With Node.js installed, the benchmark also replays a compressed sample of the connection window at both color depths. It never captures your desktop.
 
 The preview build is unsigned. Compatibility across macOS versions still needs testing.

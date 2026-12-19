@@ -19,6 +19,11 @@ namespace MacVNC
         public readonly DisplayMode Mode;
         public long ReceivedBytes { get { return input == null ? 0L : input.BytesRead; } }
         public volatile string LastEncoding = "";
+        long decoded;
+        public long DecodedUpdates { get { return Interlocked.Read(ref decoded); } }
+        bool continuousOffered;
+        volatile bool continuous;
+        public bool Continuous { get { return continuous; } }
         public RfbClient(DisplayMode mode = DisplayMode.Balanced) { Mode = mode; }
         volatile bool closed;
         TcpClient client;
@@ -58,13 +63,14 @@ namespace MacVNC
                     switch (input.Byte())
                     {
                         case 0:
-                            Update();
-                            if (frame.Changes.Count > 0)
+                            if (Update())
                             {
                                 if (!received) { client.ReceiveTimeout = 0; received = true; }
+                                Interlocked.Increment(ref decoded);
                                 if (Updated != null && Frames.Publish(frame)) Updated();
                             }
                             break;
+                        case 150: ContinuousNotice(); break;
                         case 2: break; // Bell
                         case 3: input.Take(3); input.SkipText(); break; // Never sync the local clipboard.
                         default: throw new InvalidDataException("收到不支持的 VNC 消息，已断开。");
@@ -176,25 +182,27 @@ namespace MacVNC
                 : new byte[] { 0,0,0,0, 32,24,0,1, 0,255,0,255,0,255, 16,8,0, 0,0,0 });
             Write(Mode == DisplayMode.Compatible
                 ? new byte[] { 2,0,0,4, 0,0,0,1, 0,0,0,5, 0,0,0,0, 255,255,255,33 }
-                : new byte[] { 2,0,0,6, 0,0,0,1, 0,0,0,6, 0,0,0,16, 0,0,0,5, 0,0,0,0, 255,255,255,33 });
+                : new byte[] { 2,0,0,7, 0,0,0,1, 0,0,0,6, 0,0,0,16, 0,0,0,5, 0,0,0,0,
+                    255,255,255,33, 255,255,254,199 }); // DesktopSize (-223), ContinuousUpdates (-313)
         }
 
-        void Update()
+        bool Update()
         {
             input.Byte();
             int count = input.U16();
-            Frames.BeforeDecode(frame);
-            frame.ResetDirty();
-            bool requested = false;
+            bool requested = continuous;
             for (int i = 0; i < count; i++)
             {
                 int x = input.U16(), y = input.U16(), w = input.U16(), h = input.U16(), encoding = input.I32();
                 if (encoding == -223)
                 {
                     if (i != count - 1) throw new InvalidDataException("远端尺寸更新顺序无效。");
+                    if (i == 0) Frames.BeforeDecode(frame);
                     frame.Resize(w, h);
+                    if (continuous) EnableContinuous();
                     Request(false);
-                    return;
+                    // Keep the last picture until actual pixels arrive for the new size.
+                    return false;
                 }
                 if (Mode == DisplayMode.Compatible && (encoding == 6 || encoding == 16))
                     throw new InvalidDataException("远端使用了未协商的编码。");
@@ -204,11 +212,44 @@ namespace MacVNC
                     Request(true);
                     requested = true;
                 }
+                if (i == 0)
+                {
+                    // Issue the next request before any potentially expensive snapshot copy.
+                    Frames.BeforeDecode(frame);
+                    frame.ResetDirty();
+                }
                 frame.Decode(input, encoding, x, y, w, h);
                 LastEncoding = encoding == 6 ? "Zlib" : encoding == 16 ? "ZRLE" :
                     encoding == 5 ? "Hextile" : encoding == 1 ? "CopyRect" : "Raw";
             }
             if (!requested) Request(true);
+            return count != 0;
+        }
+
+        void ContinuousNotice()
+        {
+            // Only the first EndOfContinuousUpdates confirms support. A later
+            // one stops server push, so resume pull without a negotiation loop.
+            if (Mode == DisplayMode.Compatible)
+                throw new InvalidDataException("远端使用了未协商的连续更新。");
+            if (!continuousOffered)
+            {
+                continuousOffered = true;
+                EnableContinuous();
+            }
+            else if (continuous)
+            {
+                continuous = false;
+                Request(true);
+            }
+        }
+
+        void EnableContinuous()
+        {
+            int w = frame.Width, h = frame.Height;
+            continuous = true;
+            Enqueue(new byte[] { 150, 1, 0,0,0,0,
+                (byte)(w >> 8), (byte)w, (byte)(h >> 8), (byte)h });
         }
 
         void Request(bool incremental)

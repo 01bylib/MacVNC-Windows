@@ -14,7 +14,7 @@ using System.Windows.Media.Imaging;
 namespace MacVNC
 {
     // Synthetic local workloads, independent of the refresh rate of the monitor or a real Mac.
-    internal static class Benchmark
+    internal static partial class Benchmark
     {
         [STAThread]
         public static int Main()
@@ -29,6 +29,8 @@ namespace MacVNC
                 Run(window, "Raw 1080p", 1920, 1080, 0, false);
                 Run(window, "solid Hextile 1080p", 1920, 1080, 5, false);
                 Timing();
+                foreach (int hz in new [] { 120, 60, 30 }) Cadence(window, hz);
+                Cadence(window, 60, true);
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MACVNC_TEST_NODE"))) CompareModes();
                 else Console.WriteLine("Node.js unavailable, skipping the optional compression sample.");
                 return 0;
@@ -124,6 +126,24 @@ namespace MacVNC
 
         static void Send(Stream stream, params byte[] data) { stream.Write(data, 0, data.Length); }
 
+        static void Handshake(Stream stream, Wire wire, int width, int height)
+        {
+            Send(stream,Encoding.ASCII.GetBytes("RFB 003.008\n"));
+            wire.Take(12);
+            Send(stream,1,2);
+            wire.Take(1);
+            Send(stream,new byte[16]);
+            wire.Take(16);
+            Send(stream,0,0,0,0);
+            wire.Take(1);
+            Send(stream,(byte)(width>>8),(byte)width,(byte)(height>>8),(byte)height);
+            Send(stream,new byte[20]);
+            wire.Take(20);
+            wire.Take(2);
+            wire.Take(wire.U16() * 4);
+            wire.Take(10);
+        }
+
         // Measure when a real TCP peer receives the next request relative to sending the first header.
         static void Timing()
         {
@@ -152,20 +172,7 @@ namespace MacVNC
                         socket.ReceiveTimeout = 3000;
                         var stream = socket.GetStream();
                         var wire = new Wire(stream);
-                        Send(stream,Encoding.ASCII.GetBytes("RFB 003.008\n"));
-                        wire.Take(12);
-                        Send(stream,1,2);
-                        wire.Take(1);
-                        Send(stream,new byte[16]);
-                        wire.Take(16);
-                        Send(stream,0,0,0,0);
-                        wire.Take(1);
-                        Send(stream,1,0,1,0);
-                        Send(stream,new byte[20]);
-                        wire.Take(20);
-                        wire.Take(2);
-                        wire.Take(wire.U16() * 4);
-                        wire.Take(10);
+                        Handshake(stream, wire, 256, 256);
                         byte[] header = { 0,0,0,1, 0,0,0,0, 1,0,1,0, 0,0,0,0 };
                         byte[] pixels = new byte[256*256*4];
                         var samples = new double[31];

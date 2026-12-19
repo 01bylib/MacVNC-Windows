@@ -16,16 +16,16 @@ try {
         '/win32manifest:src\app.manifest')
     if ($Benchmark) {
         $env:MACVNC_TEST_NODE = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-        & $csc @common '/target:exe' '/main:MacVNC.Benchmark' '/out:build\Benchmark.exe' 'src\*.cs' 'tests\Benchmark.cs'
+        & $csc @common '/target:exe' '/main:MacVNC.Benchmark' '/out:build\Benchmark.exe' 'src\*.cs' 'tests\Benchmark.cs' 'tests\CadenceBenchmark.cs'
         if ($LASTEXITCODE) { throw 'Benchmark compile failed' }
         & '.\build\Benchmark.exe'
         if ($LASTEXITCODE) { throw 'Benchmark failed' }
         return
     }
     if (!$TestOnly) {
-        & $csc @common '/target:winexe' '/out:dist\MacVNC-0.3.exe' 'src\*.cs'
+        & $csc @common '/target:winexe' '/out:dist\MacVNC-0.4.exe' 'src\*.cs'
         if ($LASTEXITCODE) { throw 'Compile failed' }
-        Write-Host 'Built dist\MacVNC-0.3.exe'
+        Write-Host 'Built dist\MacVNC-0.4.exe'
     }
     if ($Test -or $TestOnly) {
         $env:MACVNC_TEST_NODE = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source

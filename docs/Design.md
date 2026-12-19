@@ -1,4 +1,4 @@
-# MacVNC 0.3 界面与技术设计
+# MacVNC 0.4 界面与技术设计
 
 **使用场景**　用户在 Windows 主机上，通过受信任的网络查看或操作一台开启共享的 Mac。首版以日常桌面、开发调试、临时查看任务为目标。连接过程不依赖云端账户或中继服务。
 
@@ -20,7 +20,7 @@
 
 ![会话界面，画面为本地生成的渐变测试帧](viewer.png)
 
-**会话**　图中的渐变是测试像素，未使用真实用户桌面。连接后把所有空间交给远端画面和一条 58 高的工具栏。左侧显示地址与像素尺寸，连接后每秒更新一次画面提交次数和接收速率，悬停显示模式和最近的矩形编码。静态桌面没有变化时可显示 0 FPS。右侧依次提供输入权限、键盘映射、缩放、全屏和断开。仅在收到有效的画面更新后进入会话。窗口失焦或切换为仅查看时，发送已按下的键和鼠标按钮的释放事件。
+**会话**　图中的渐变是测试像素，未使用真实用户桌面。连接后把所有空间交给远端画面和一条 58 高的工具栏。左侧显示地址与像素尺寸，首帧显示目标 60 FPS，随后每秒刷新实测值、目标和接收速率。悬停可查看模式、最近的矩形编码、解码速率和推送状态。静态桌面没有变化时可显示 0 FPS。右侧依次提供输入权限、键盘映射、缩放、全屏和断开。仅在收到有效的画面更新后进入会话。窗口失焦或切换为仅查看时，发送已按下的键和鼠标按钮的释放事件。
 
 | 阶段 | 用户反馈 | 可执行的操作 |
 | --- | --- | --- |
@@ -44,6 +44,7 @@
 | [Framebuffer.cs](../src/Framebuffer.cs) | 缓冲读取、像素格式、Raw、CopyRect、Hextile 和坐标检查 |
 | [Compression.cs](../src/Compression.cs) | 分别保持 Zlib 与 ZRLE 的解压状态，验证图块、调色板、游程与数据长度 |
 | [FrameDelivery.cs](../src/FrameDelivery.cs) | 合并局部变化、隔离解码与显示中的画面 |
+| [FramePacer.cs](../src/FramePacer.cs) | 60 Hz 提交调度、到达时间补偿、位图忙时重试和断开清理 |
 | [Outbox.cs](../src/Outbox.cs) | 输入和刷新请求的有序队列、鼠标移动合并与批量发送 |
 | [AddressBook.cs](../src/AddressBook.cs) | 端点解析、设备去重、文件并发与原子替换 |
 
@@ -55,12 +56,15 @@
 2. 按 [RFB 协议规范](https://www.rfc-editor.org/rfc/rfc6143.html) 处理 3.3、3.7 与 3.8。识别 Apple 的 `003.889` 标识后，账户模式回复 RFB 3.8，并在服务端提供的列表中选择类型 30。没有该类型时立即返回明确错误，绝不把 Mac 账户密码用于 VNC 密码或明文认证。参考 [noVNC 的 RFB 协商和 ARD 实现](https://github.com/novnc/noVNC/blob/master/core/rfb.js)。
 3. 默认使用 Mac 账户认证。根据 [ARD 认证互操作记录](https://cafbit.com/post/apple_remote_desktop_quirks/) 通过 [Windows CNG](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_dh_parameter_header) 创建一次性 DH 密钥，使用系统 MD5 与 AES 实现协议指定的登录记录。用户名和密码分别编码为 UTF-8，以零结尾，每项最多 63 字节。登录数据仅用于本次请求。提交后清空密码框，认证结束或异常时释放临时密钥和凭据。用户手动选择传统 VNC 密码时才在 Apple 标识下回复 RFB 3.3 并仅接受类型 2，见 [RFC 6143 勘误版](https://www.rfc-editor.org/rfc/inline-errata/rfc6143.html)。
 4. 请求共享现有会话。均衡使用 BGR32，流畅使用 RGB565，均声明 CopyRect、[Zlib](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#zlib-encoding)、[ZRLE](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.7.6)、Hextile、Raw 和 DesktopSize。兼容使用 BGR32 并省去两种压缩编码。首帧与尺寸改变后请求整屏。均衡和流畅在读到首个像素矩形头时提前请求下一次增量更新，让网络往返与当前帧的传输和解码重叠。兼容在解码结束时发请求。
-5. 每次网络读取在首帧前设置 15 秒超时，接收首帧后允许静态桌面长期无更新。会话没有单独的心跳机制，静默网络故障可能要等到下次 I/O 才能识别。
+5. 均衡和流畅会额外声明 [ContinuousUpdates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#continuousupdates-pseudo-encoding) 伪编码（−313）。第一次收到服务端消息 150 确认支持后，才发送 [EnableContinuousUpdates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#enablecontinuousupdates)，停止逐帧增量请求。尺寸变化时更新订阅区域并请求整屏。再次收到结束消息则切回增量请求。未确认支持时和兼容模式下始终保留请求流程。
+6. 每次网络读取在首帧前设置 15 秒超时，接收首帧后允许静态桌面长期无更新。会话没有单独的心跳机制，静默网络故障可能要等到下次 I/O 才能识别。
 
 ### 显示与输入
 
 - **读线程**使用 64 KiB 接收缓冲，按顺序解码每一次更新，保证 CopyRect 可以读取之前的像素。单边上限 8192，像素总数上限 2100 万。Hextile 将相邻纯色图块的首行拼好后一起向下复制，遇到 Raw 或子矩形图块则分开处理。压缩矩形按声明长度分段读取，两个解压器分别保留各自的字典。远端剪贴板消息只限长读取并丢弃。
 - **画面交接**最多排队一次界面更新。界面及时读取时直接使用已解码的像素。下一轮解码开始时，若上一次画面仍未显示，则把变化区域复制到可复用的快照。新画面就绪时合并未显示的区域，避免回放积压帧。网络读取期间不持有画面锁。
+- **60 FPS 调度**使用 Stopwatch 时间戳和绝对截止时间，按每秒 60 个间隔计算下一次提交时机，避免将每帧固定取整到 16 或 17 毫秒。首帧立即提交。若新画面比预期晚到，依据到达时间修正后续时机，计时器自身的短暂延误不累加。错过半帧以上时重新起算，跳过积压的时段。没有新画面时不重复写入。空更新和单独的尺寸通知不计入帧率。
+- **计时器**优先使用 Windows [高分辨率等待计时器](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)，仅为待显示的画面安排单次唤醒，不改变系统计时器精度。无法使用时回退到 DispatcherTimer。会话结束后取消监听，丢弃旧会话的回调。
 - **UI 线程**将变化区域写入与传输格式一致的 WriteableBitmap。相邻区域在合并不增加复制量时合并，超过 32 个区域时退回外接矩形。位图繁忙时延后重试，避免在界面线程等待渲染。原始大小根据显示器 DPI 换算，等比适应时按实际图像区域计算鼠标坐标，避开黑边。
 - **写线程**批量发送输入和刷新请求。仅合并连续、尚未发出且按键状态相同的鼠标移动，保留按下、释放、滚轮和键盘事件的顺序。队列最多容纳 512 条消息。队列饱和时结束会话，避免长时间累积失效操作。客户端不会安装全局键盘钩子。默认左 Ctrl 对应 Super，Alt 对应 Meta，参考 [macOS VNC 按键映射实测](https://zenn.dev/musicflow/articles/macos-screen-sharing-rfb-traps?locale=en)。真实机型与输入源需要分别验证。
 - **存储**使用当前 Windows 用户目录下的 JSON 文件。只序列化四个设备字段，写入时获取短期独占文件句柄并重新读取最新列表。其他窗口修改了同一条目时拒绝覆盖。新内容先写临时文件，再在同目录替换。

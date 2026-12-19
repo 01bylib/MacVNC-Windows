@@ -23,7 +23,7 @@ namespace MacVNC
         int lastX, lastY;
         readonly DispatcherTimer statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         readonly Stopwatch statsClock = new Stopwatch();
-        long lastBytes;
+        long lastBytes, lastUpdates;
         int presented;
 
         void InitViewer()
@@ -83,6 +83,7 @@ namespace MacVNC
             actualPixels = false;
             presented = 0;
             lastBytes = session == null ? 0 : session.ReceivedBytes;
+            lastUpdates = session == null ? 0 : session.DecodedUpdates;
             statsClock.Restart();
             if (session != null) statsTimer.Start();
             Page("Viewer");
@@ -94,16 +95,20 @@ namespace MacVNC
         {
             if (session == null || bitmap == null) return;
             double seconds = Math.Max(0.001, statsClock.Elapsed.TotalSeconds);
-            long received = session.ReceivedBytes;
+            long received = session.ReceivedBytes, updates = session.DecodedUpdates;
             double speed = (received - lastBytes) / seconds / 1048576;
             string rate = speed < 1 ? (speed * 1024).ToString("0") + " KiB/s" : speed.ToString("0.0") + " MiB/s";
             string format = session.Mode == DisplayMode.Smooth ? "流畅" :
                 session.Mode == DisplayMode.Compatible ? "兼容" : "均衡";
             string size = bitmap.PixelWidth + " × " + bitmap.PixelHeight;
-            string stats = size + "  ·  " + (presented / seconds).ToString("0") + " FPS  ·  " + rate;
-            LabelText("Resolution", stats);
-            Get<TextBlock>("Resolution").ToolTip = format + "  ·  " + session.LastEncoding + "  ·  " + stats +
-                "\nFPS 为每秒提交给界面的画面更新次数。静止时可降至 0。";
+            string fps = (presented / seconds).ToString("0") + "/" + FrameClock.Rate + " FPS";
+            LabelText("Resolution", size + "  ·  " + fps + "  ·  " + rate);
+            Get<TextBlock>("Resolution").ToolTip = format + "  ·  " + session.LastEncoding + "  ·  " +
+                (session.Continuous ? "连续推送" : "增量请求") +
+                "\n解码 " + ((updates - lastUpdates) / seconds).ToString("0.0") + " 次/秒  ·  接收 " + rate +
+                "\n界面提交 " + (presented / seconds).ToString("0.0") + " FPS  ·  目标 " + FrameClock.Rate +
+                " FPS\n仅统计有更新的画面，静止时可降至 0。";
+            lastUpdates = updates;
             lastBytes = received;
             presented = 0;
             statsClock.Restart();
@@ -114,14 +119,14 @@ namespace MacVNC
             if (!TryDisplayFrame(f)) throw new InvalidOperationException("Bitmap busy");
         }
 
-        bool TryDisplayFrame(Framebuffer f)
+        internal bool TryDisplayFrame(Framebuffer f)
         {
             var format = f.Bpp == 2 ? PixelFormats.Bgr565 : PixelFormats.Bgr32;
             if (bitmap == null || bitmap.PixelWidth != f.Width || bitmap.PixelHeight != f.Height || bitmap.Format != format)
             {
                 bitmap = new WriteableBitmap(f.Width, f.Height, 96, 96, format, null);
                 screen.Source = bitmap;
-                LabelText("Resolution", f.Width + " × " + f.Height);
+                LabelText("Resolution", f.Width + " × " + f.Height + "  ·  目标 " + FrameClock.Rate + " FPS");
                 StretchScreen();
             }
             if (!bitmap.TryLock(new Duration(TimeSpan.Zero))) return false;
