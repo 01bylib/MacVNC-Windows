@@ -1,4 +1,4 @@
-OK Render home
+﻿OK Render home
 OK Render compact
 OK Render guide
 OK Render compact-guide
@@ -24,6 +24,7 @@ OK Hextile mixed subrectangles
 OK Tile bounds
 OK Overlapping CopyRect
 OK Truncated input
+OK Smooth mode selected by default
 OK Mac login by default
 OK Missing username
 OK Missing Mac password
@@ -54,7 +55,7 @@ OK Select Apple account authentication
 OK Independent Node/OpenSSL ARD fixture, UTF-8 and long password, 128 bytes
 OK Shared session after ARD
 OK First request after Mac login
-OK Mac account login to WPF first frame
+OK Mac account login to WPF first frame (default smooth)
 OK Mac username and password absent from saved device
 OK Account result ok
 OK No unintended account persistence
@@ -64,7 +65,7 @@ OK Negotiation 003.889
 OK VNC authentication fixture
 OK Share existing session
 OK Requested BGR32
-OK Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised
+OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
 OK Initial frame request
 OK WPF first frame
 OK View-only retained
@@ -96,7 +97,7 @@ OK Selected password type
 OK VNC authentication fixture
 OK Share existing session
 OK Requested BGR32
-OK Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised
+OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
 OK Initial frame request
 OK Prefetch before display callback
 OK Ordered mouse and keyboard packets
@@ -128,6 +129,28 @@ OK Next notification after presentation
 OK Resize replaces queued dimensions
 OK Bounded dirty list
 OK Motion coalescing preserves drag and scroll
+OK First drag move sends immediately
+OK Intermediate drag move deferred
+OK Later drag move overwrites pending coordinate
+OK Non-forced flush waits for interval
+OK Trailing flush delivers final drag coordinate
+OK Subsequent move deferred within window
+OK Barrier flush delivers pending move before click or release
+OK Button change bypasses pending same-button throttle
+OK Adaptive drag interval slows pointer flood
+OK Adaptive drag interval fires on deadline
+OK 32-bit remote cursor builds owned native cursor
+OK 16-bit RGB565 remote cursor builds owned native cursor
+OK Empty remote cursor hides local pointer
+OK Bound remote cursor size
+OK Drag test initial request
+OK Initial incremental request
+OK Early prefetch paused during active drag
+OK Request sent after drag band decode
+OK Request sent after companion body
+OK Split horizontal drag band coalesced with companion body into one frame
+OK Post-drag targeted non-incremental cleanup covers drag bounds with margin
+OK Manual full refresh requests entire screen
 OK First deadline rounds up, not down
 OK 60 Hz without cumulative drift over 1000 seconds
 OK Do not burst after a stall
@@ -138,12 +161,15 @@ OK Selected password type
 OK VNC authentication fixture
 OK Share existing session
 OK Requested BGR32
-OK Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised
+OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
 OK Initial frame request
 OK Enable push on server confirmation
 OK WPF mode continuous
 OK Server push merges partial changes
-OK Show actual FPS, target, decoder rate and push mode
+OK View-only keeps default local cursor
+OK Remote cursor applied on screen in control mode
+OK Returning to view-only restores local cursor
+OK Show actual FPS, target, decoder rate, local cursor and push mode
 OK Push region follows resize without per-frame polling
 OK Request full refresh during push
 OK Hold last image on empty or size-only update
@@ -155,7 +181,7 @@ OK Selected password type
 OK VNC authentication fixture
 OK Share existing session
 OK RGB565 negotiated
-OK Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised
+OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
 OK Initial frame request
 OK Next request received before pixel payload
 OK WPF mode smooth
@@ -171,4 +197,4 @@ OK Requested BGR32
 OK Legacy encoding list
 OK Initial frame request
 OK WPF mode compatible
-PASS 173 checks
+PASS 199 checks

@@ -29,7 +29,7 @@ namespace MacVNC
                 if ((header & 0x0f00) != 0x0800 || header >= 0x8000 || (header & 32) != 0 || header % 31 != 0)
                     throw new InvalidDataException("无效的 Zlib 数据头，请尝试兼容模式。");
                 inflater = new DeflateStream(this, CompressionMode.Decompress, true);
-                pixels = new Wire(inflater, 16384);
+                pixels = new Wire(inflater, 65536);
             }
             return pixels;
         }
@@ -100,56 +100,94 @@ namespace MacVNC
 
         void DecodeTile(Wire wire, int x, int y, int w, int h)
         {
-            int mode = wire.Byte(), colors = mode & 127, cp = Bpp == 4 ? 3 : 2;
+            int mode = wire.Byte(), colors = mode & 127, bpp = Bpp, cp = bpp == 4 ? 3 : 2;
+            byte[] dst = Pixels;
+            int stride = Width * bpp;
             if (mode == 0)
             {
-                if (Bpp == 2) { Raw(wire, x, y, w, h); return; }
-                for (int j = 0; j < h; ++j)
+                if (bpp == 2) { Raw(wire, x, y, w, h); return; }
+                byte[] src = rowData;
+                int rowBytes = w * 3;
+                int destRow = Offset(x, y);
+                for (int j = 0; j < h; ++j, destRow += stride)
                 {
-                    wire.Read(rowData, 0, w * 3);
-                    int dest = Offset(x, y+j);
-                    for (int k = 0; k < w * 3; k += 3, dest += 4)
+                    wire.Read(src, 0, rowBytes);
+                    int dest = destRow;
+                    for (int k = 0; k < rowBytes; k += 3, dest += 4)
                     {
-                        Pixels[dest] = rowData[k];
-                        Pixels[dest+1] = rowData[k+1];
-                        Pixels[dest+2] = rowData[k+2];
+                        dst[dest] = src[k];
+                        dst[dest + 1] = src[k + 1];
+                        dst[dest + 2] = src[k + 2];
                     }
                 }
                 return;
             }
             if ((mode > 16 && mode < 128) || mode == 129)
                 throw new InvalidDataException("无效的 ZRLE 图块类型。");
-            for (int c = 0; c < colors; ++c) wire.Read(palette, c * 4, cp);
-            if (mode == 1) { Fill(x, y, w, h, palette); return; }
+            byte[] pal = palette;
+            for (int c = 0; c < colors; ++c) wire.Read(pal, c * 4, cp);
+            if (mode == 1)
+            {
+                if (bpp == 4) pal[3] = 0;
+                Fill(x, y, w, h, pal);
+                return;
+            }
             if (mode < 128)
             {
                 int bits = colors == 2 ? 1 : colors <= 4 ? 2 : 4;
                 int mask = (1 << bits) - 1;
-                for (int j = 0; j < h; ++j)
+                int destRow = Offset(x, y);
+                if (bpp == 4)
                 {
-                    int packed = 0, dest = Offset(x, y+j);
-                    for (int i = 0; i < w; ++i, dest += Bpp)
+                    for (int j = 0; j < h; ++j, destRow += stride)
                     {
-                        int shift = (i * bits) & 7;
-                        if (shift == 0) packed = wire.Byte();
-                        int index = (packed >> (8 - bits - shift)) & mask;
-                        if (index >= colors) throw new InvalidDataException("无效的 ZRLE 颜色索引。");
-                        PutColor(dest, index * 4);
+                        int packed = 0, dest = destRow;
+                        for (int i = 0; i < w; ++i, dest += 4)
+                        {
+                            int shift = (i * bits) & 7;
+                            if (shift == 0) packed = wire.Byte();
+                            int index = (packed >> (8 - bits - shift)) & mask;
+                            if (index >= colors) throw new InvalidDataException("无效的 ZRLE 颜色索引。");
+                            int p = index << 2;
+                            dst[dest] = pal[p];
+                            dst[dest + 1] = pal[p + 1];
+                            dst[dest + 2] = pal[p + 2];
+                            dst[dest + 3] = 0;
+                        }
+                    }
+                }
+                else
+                {
+                    for (int j = 0; j < h; ++j, destRow += stride)
+                    {
+                        int packed = 0, dest = destRow;
+                        for (int i = 0; i < w; ++i, dest += 2)
+                        {
+                            int shift = (i * bits) & 7;
+                            if (shift == 0) packed = wire.Byte();
+                            int index = (packed >> (8 - bits - shift)) & mask;
+                            if (index >= colors) throw new InvalidDataException("无效的 ZRLE 颜色索引。");
+                            int p = index << 2;
+                            dst[dest] = pal[p];
+                            dst[dest + 1] = pal[p + 1];
+                        }
                     }
                 }
                 return;
             }
-            int total = w*h;
+            int total = w * h, col = 0, row = 0;
+            int tileOrigin = Offset(x, y);
             for (int at = 0; at < total;)
             {
-                int index = 0;
+                int p = 0;
                 bool run = colors == 0;
-                if (run) wire.Read(palette, 0, cp);
+                if (run) wire.Read(pal, 0, cp);
                 else
                 {
                     int code = wire.Byte();
-                    index = code & 127;
+                    int index = code & 127;
                     if (index >= colors) throw new InvalidDataException("无效的 ZRLE 颜色索引。");
+                    p = index << 2;
                     run = (code & 128) != 0;
                 }
                 int length = 1;
@@ -163,22 +201,58 @@ namespace MacVNC
                         if (length > total - at) throw new InvalidDataException("无效的 ZRLE 像素长度。");
                     } while (extra == 255);
                 }
+                at += length;
+                byte c0 = pal[p], c1 = pal[p + 1], c2 = pal[p + 2];
                 while (length > 0)
                 {
-                    int column = at % w, count = Math.Min(length, w - column);
-                    int dest = Offset(x + column, y + at / w);
-                    for (int j = 0; j < count; ++j, dest += Bpp) PutColor(dest, index * 4);
-                    at += count;
+                    if (col == 0 && length >= w)
+                    {
+                        int fullRows = length / w;
+                        int start = tileOrigin + row * stride;
+                        int rowBytes = w * bpp;
+                        int rowEnd = start + rowBytes;
+                        if (bpp == 4)
+                        {
+                            for (int d = start; d < rowEnd; d += 4)
+                            {
+                                dst[d] = c0; dst[d + 1] = c1; dst[d + 2] = c2; dst[d + 3] = 0;
+                            }
+                        }
+                        else
+                        {
+                            for (int d = start; d < rowEnd; d += 2)
+                            {
+                                dst[d] = c0; dst[d + 1] = c1;
+                            }
+                        }
+                        for (int r = 1; r < fullRows; ++r)
+                            Buffer.BlockCopy(dst, start, dst, start + r * stride, rowBytes);
+                        row += fullRows;
+                        length -= fullRows * w;
+                        continue;
+                    }
+                    int count = Math.Min(length, w - col);
+                    int dest = tileOrigin + row * stride + col * bpp;
+                    int end = dest + count * bpp;
+                    if (bpp == 4)
+                    {
+                        for (int d = dest; d < end; d += 4)
+                        {
+                            dst[d] = c0; dst[d + 1] = c1; dst[d + 2] = c2; dst[d + 3] = 0;
+                        }
+                    }
+                    else
+                    {
+                        for (int d = dest; d < end; d += 2)
+                        {
+                            dst[d] = c0; dst[d + 1] = c1;
+                        }
+                    }
+                    col += count;
+                    if (col == w) { col = 0; row++; }
                     length -= count;
                 }
             }
-        }
-
-        void PutColor(int dest, int p)
-        {
-            Pixels[dest] = palette[p];
-            Pixels[dest+1] = palette[p+1];
-            if (Bpp == 4) { Pixels[dest+2] = palette[p+2]; Pixels[dest+3] = 0; }
         }
     }
 }

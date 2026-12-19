@@ -151,7 +151,7 @@ namespace MacVNC
             listener.Start();
             try
             {
-                using (var client = new RfbClient())
+                using (var client = new RfbClient(DisplayMode.Balanced))
                 using (var password = new SecureString())
                 using (var complete = new AutoResetEvent(false))
                 {

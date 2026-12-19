@@ -66,6 +66,7 @@ namespace MacVNC
 
 
             shell.Get<TextBox>("Host").Text = "127.0.0.1";
+            Check(shell.Get<ComboBox>("Quality").SelectedIndex == 1, "Smooth mode selected by default");
             TestMacLogin();
             Click("SwitchLogin");
             shell.Get<PasswordBox>("Secret").Password = "overlimit";
@@ -115,12 +116,13 @@ namespace MacVNC
                     fmt[13] == 31 && fmt[14] == 11 && fmt[15] == 5, "RGB565 negotiated");
             else Check(fmt[0] == 0 && fmt[4] == 32 && fmt[6] == 0 && fmt[7] == 1 && fmt[14] == 16,
                 "Requested BGR32");
-            var enc = wire.Take(mode == "compatible" ? 20 : 32);
+            var enc = wire.Take(mode == "compatible" ? 20 : 40);
             if (mode == "compatible")
                 Check(enc[3] == 4 && enc[11] == 5 && enc[19] == 33, "Legacy encoding list");
-            else Check(enc[0] == 2 && enc[3] == 7 && enc[11] == 6 && enc[15] == 16 && enc[27] == 33 &&
-                enc[28] == 255 && enc[29] == 255 && enc[30] == 254 && enc[31] == 199,
-                "Zlib, ZRLE, DesktopSize and ContinuousUpdates advertised");
+            else Check(enc[0] == 2 && enc[3] == 9 && enc[7] == 1 && enc[11] == 16 && enc[15] == 6 &&
+                enc[27] == 33 && enc[31] == 17 && enc[35] == 1 &&
+                enc[36] == 255 && enc[37] == 255 && enc[38] == 254 && enc[39] == 199,
+                "ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates");
             Expect(wire,new byte[]{3,0,0,0,0,0,0,3,0,2}, "Initial frame request");
             if (mode == "continuous")
             {
@@ -160,6 +162,7 @@ namespace MacVNC
             try
             {
                 var accept = listener.BeginAcceptTcpClient(null,null);
+                shell.Get<ComboBox>("Quality").SelectedIndex = 0;
                 shell.Get<TextBox>("Port").Text = ((IPEndPoint)listener.LocalEndpoint).Port.ToString();
                 shell.Get<PasswordBox>("Secret").Password = "password";
                 shell.Get<CheckBox>("Remember").IsChecked = true;
@@ -227,7 +230,7 @@ namespace MacVNC
             try
             {
                 var accept = listener.BeginAcceptTcpClient(null,null);
-                using (var client = new RfbClient())
+                using (var client = new RfbClient(DisplayMode.Balanced))
                 using (var pass = new SecureString())
                 {
                     foreach (var c in "password") pass.AppendChar(c);

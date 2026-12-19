@@ -20,7 +20,12 @@ namespace MacVNC
         WriteableBitmap bitmap;
         CheckBox watch, command;
         byte buttons;
-        int lastX, lastY;
+        int lastX, lastY, pressX, pressY;
+        bool draggingWindow;
+        readonly PointerThrottle pointerThrottle = new PointerThrottle(Stopwatch.Frequency, 12);
+        DispatcherTimer moveFlushTimer;
+        Cursor remoteCursor;
+        bool ownsRemoteCursor;
         readonly DispatcherTimer statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         readonly Stopwatch statsClock = new Stopwatch();
         long lastBytes, lastUpdates;
@@ -29,14 +34,21 @@ namespace MacVNC
         void InitViewer()
         {
             statsTimer.Tick += delegate { UpdateStats(); };
+            moveFlushTimer = new DispatcherTimer(DispatcherPriority.Input, Dispatcher);
+            moveFlushTimer.Tick += delegate
+            {
+                moveFlushTimer.Stop();
+                FlushPendingMove(true);
+            };
             screen = Get<Image>("Screen");
             viewport = Get<ScrollViewer>("Viewport");
             watch = Get<CheckBox>("Watch");
             command = Get<CheckBox>("Command");
-            watch.Click += delegate { ReleaseInput(); screen.Focus(); };
+            watch.Click += delegate { ReleaseInput(); UpdateScreenCursor(); screen.Focus(); };
             command.Click += delegate { ReleaseInput(); screen.Focus(); };
             On("Disconnect", () => EndSession(""));
             On("Scale", () => { actualPixels = !actualPixels; StretchScreen(); screen.Focus(); });
+            On("Refresh", () => { if (session != null) session.RequestFullRefresh(); screen.Focus(); });
             On("Full", Fullscreen);
             Deactivated += delegate { ReleaseInput(); };
             DpiChanged += delegate
@@ -52,12 +64,34 @@ namespace MacVNC
                 if (!CanControl || !IsActive || !screen.IsKeyboardFocused) return;
                 int x = lastX, y = lastY;
                 Locate(e);
-                if (x != lastX || y != lastY) session.Pointer(lastX, lastY, buttons, true);
+                if (x == lastX && y == lastY) return;
+                if ((buttons & 1) != 0 && !draggingWindow &&
+                    Math.Abs(lastX - pressX) + Math.Abs(lastY - pressY) >= 8)
+                {
+                    draggingWindow = true;
+                    session.SetDragging(true);
+                }
+                int intervalMs = buttons != 0
+                    ? Math.Max(16, Math.Min(50, session.LastUpdateMs / 2))
+                    : 12;
+                long delay;
+                if (pointerThrottle.Move(Stopwatch.GetTimestamp(), lastX, lastY, buttons, out delay, intervalMs))
+                {
+                    moveFlushTimer.Stop();
+                    session.Pointer(lastX, lastY, buttons, true);
+                }
+                else if (!moveFlushTimer.IsEnabled)
+                {
+                    moveFlushTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1,
+                        Math.Ceiling(delay * 1000.0 / Stopwatch.Frequency)));
+                    moveFlushTimer.Start();
+                }
             };
             screen.PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs e)
             {
                 if (!CanControl) return;
                 screen.Focus();
+                FlushPendingMove(true);
                 Locate(e);
                 for (int i = 0; i < Math.Min(10, Math.Max(1, Math.Abs(e.Delta) / 120)); i++)
                 {
@@ -87,6 +121,7 @@ namespace MacVNC
             statsClock.Restart();
             if (session != null) statsTimer.Start();
             Page("Viewer");
+            UpdateScreenCursor();
             StretchScreen();
             screen.Focus();
         }
@@ -102,10 +137,13 @@ namespace MacVNC
                 session.Mode == DisplayMode.Compatible ? "兼容" : "均衡";
             string size = bitmap.PixelWidth + " × " + bitmap.PixelHeight;
             string fps = (presented / seconds).ToString("0") + "/" + FrameClock.Rate + " FPS";
-            LabelText("Resolution", size + "  ·  " + fps + "  ·  " + rate);
+            string enc = string.IsNullOrEmpty(session.LastEncoding) ? "" : "  ·  " + session.LastEncoding;
+            LabelText("Resolution", size + "  ·  " + fps + enc + "  ·  " + rate);
             Get<TextBlock>("Resolution").ToolTip = format + "  ·  " + session.LastEncoding + "  ·  " +
                 (session.Continuous ? "连续推送" : "增量请求") +
-                "\n解码 " + ((updates - lastUpdates) / seconds).ToString("0.0") + " 次/秒  ·  接收 " + rate +
+                (session.HasRemoteCursor ? "  ·  本地光标" : "") +
+                "\n解码 " + ((updates - lastUpdates) / seconds).ToString("0.0") + " 次/秒  ·  单次约 " +
+                session.LastUpdateMs + " ms  ·  接收 " + rate +
                 "\n界面提交 " + (presented / seconds).ToString("0.0") + " FPS  ·  目标 " + FrameClock.Rate +
                 " FPS\n仅统计有更新的画面，静止时可降至 0。";
             lastUpdates = updates;
@@ -179,11 +217,48 @@ namespace MacVNC
         {
             statsTimer.Stop();
             statsClock.Reset();
+            moveFlushTimer.Stop();
+            pointerThrottle.Reset();
             Get<TextBlock>("Resolution").ToolTip = null;
             ReleaseInput();
+            ClearRemoteCursor();
             if (fullscreen) Fullscreen();
             screen.Source = null;
             bitmap = null;
+        }
+
+        void FlushPendingMove(bool force)
+        {
+            if (session == null) { pointerThrottle.Reset(); return; }
+            int x, y;
+            byte mask;
+            if (pointerThrottle.TryFlush(Stopwatch.GetTimestamp(), force, out x, out y, out mask))
+                session.Pointer(x, y, mask, true);
+        }
+
+        internal void ApplyRemoteCursor(RemoteCursor data)
+        {
+            bool owned;
+            Cursor next = data.CreateWpfCursor(out owned);
+            Cursor previous = remoteCursor;
+            bool previousOwned = ownsRemoteCursor;
+            remoteCursor = next;
+            ownsRemoteCursor = owned;
+            UpdateScreenCursor();
+            if (previousOwned && previous != null) previous.Dispose();
+        }
+
+        void UpdateScreenCursor()
+        {
+            screen.Cursor = watch.IsChecked == true ? null : remoteCursor;
+        }
+
+        void ClearRemoteCursor()
+        {
+            screen.Cursor = null;
+            if (ownsRemoteCursor && remoteCursor != null) remoteCursor.Dispose();
+            remoteCursor = null;
+            ownsRemoteCursor = false;
         }
 
         bool CanControl { get { return session != null && bitmap != null && page == "Viewer" && watch.IsChecked != true; } }
@@ -207,20 +282,44 @@ namespace MacVNC
             int bit = e.ChangedButton == MouseButton.Left ? 1 : e.ChangedButton == MouseButton.Middle ? 2 :
                 e.ChangedButton == MouseButton.Right ? 4 : 0;
             if (bit == 0) return;
+            moveFlushTimer.Stop();
+            FlushPendingMove(true);
             Locate(e);
             if (e.ButtonState == MouseButtonState.Pressed)
             {
+                if (bit == 1 && (buttons & 1) == 0)
+                {
+                    pressX = lastX;
+                    pressY = lastY;
+                    draggingWindow = false;
+                }
                 screen.CaptureMouse();
                 buttons |= (byte)bit;
             }
             else buttons &= (byte)~bit;
             session.Pointer(lastX, lastY, buttons);
-            if (buttons == 0) screen.ReleaseMouseCapture();
+            if (buttons == 0)
+            {
+                if (draggingWindow)
+                {
+                    draggingWindow = false;
+                    session.SetDragging(false, true);
+                }
+                screen.ReleaseMouseCapture();
+            }
             e.Handled = true;
         }
 
         void ReleaseInput()
         {
+            moveFlushTimer.Stop();
+            FlushPendingMove(true);
+            pointerThrottle.Reset();
+            if (draggingWindow)
+            {
+                draggingWindow = false;
+                if (session != null) session.SetDragging(false, false);
+            }
             if (session != null)
             {
                 foreach (uint symbol in down.Values) session.Key(symbol, false);
@@ -241,6 +340,8 @@ namespace MacVNC
         internal bool ForwardKey(Key key, bool pressed, bool shift)
         {
             if (!CanControl || key == Key.F11 || key == Key.LWin || key == Key.RWin) return false;
+            moveFlushTimer.Stop();
+            FlushPendingMove(true);
             uint symbol;
             if (pressed)
             {

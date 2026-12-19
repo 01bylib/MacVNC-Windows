@@ -38,6 +38,7 @@
     <Compile Include="src\FrameDelivery.cs"/>
     <Compile Include="src\FramePacer.cs"/>
     <Compile Include="src\Outbox.cs"/>
+    <Compile Include="src\RemoteCursor.cs"/>
     <Compile Include="src\RfbClient.cs"/>
     <Compile Include="src\Shell.cs"/>
     <Compile Include="src\Viewer.cs"/>

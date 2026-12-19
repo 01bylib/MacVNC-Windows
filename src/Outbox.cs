@@ -65,4 +65,79 @@ namespace MacVNC
             }
         }
     }
+
+    // Leading + trailing edge rate limiter for pointer moves.
+    // The first move goes out immediately (0 ms latency). High-frequency intermediate
+    // moves during hover or drag coalesce into one packet per interval, while clicks,
+    // releases, wheel ticks and keys flush any pending position first.
+    internal sealed class PointerThrottle
+    {
+        readonly long ticksPerSecond;
+        readonly long defaultInterval;
+        long lastSent;
+        bool hasSent, pending;
+        int pendingX, pendingY;
+        byte lastButtons, pendingButtons;
+
+        public PointerThrottle(long ticksPerSecond, int intervalMs = 12)
+        {
+            this.ticksPerSecond = Math.Max(1L, ticksPerSecond);
+            defaultInterval = Math.Max(1L, this.ticksPerSecond * intervalMs / 1000);
+        }
+
+        public bool HasPending { get { return pending; } }
+
+        long IntervalTicks(int intervalMs)
+        {
+            if (intervalMs <= 0) return defaultInterval;
+            return Math.Max(1L, ticksPerSecond * intervalMs / 1000);
+        }
+
+        public bool Move(long now, int x, int y, byte buttons, out long delayTicks, int intervalMs = 0)
+        {
+            long interval = IntervalTicks(intervalMs);
+            if (!hasSent || now - lastSent >= interval || buttons != lastButtons || (pending && pendingButtons != buttons))
+            {
+                hasSent = true;
+                lastSent = now;
+                lastButtons = buttons;
+                pending = false;
+                delayTicks = 0;
+                return true;
+            }
+            pending = true;
+            pendingX = x;
+            pendingY = y;
+            pendingButtons = buttons;
+            delayTicks = Math.Max(1L, interval - (now - lastSent));
+            return false;
+        }
+
+        public bool TryFlush(long now, bool force, out int x, out int y, out byte buttons, int intervalMs = 0)
+        {
+            long interval = IntervalTicks(intervalMs);
+            if (!pending || (!force && now - lastSent < interval))
+            {
+                x = y = 0;
+                buttons = 0;
+                return false;
+            }
+            pending = false;
+            hasSent = true;
+            lastSent = now;
+            lastButtons = pendingButtons;
+            x = pendingX;
+            y = pendingY;
+            buttons = pendingButtons;
+            return true;
+        }
+
+        public void Reset()
+        {
+            hasSent = false;
+            pending = false;
+            lastSent = 0;
+            lastButtons = 0;
+        }
+    }
 }

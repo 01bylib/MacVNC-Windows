@@ -83,6 +83,9 @@ namespace MacVNC
             CheckHextileSpans(4);
             CheckMailbox();
             CheckMotion();
+            CheckPointerThrottle();
+            CheckRemoteCursor();
+            CheckDragCoalesceAndCleanup();
             CheckPacing();
             CheckMode("continuous",0);
             CheckMode("smooth",1);
@@ -169,6 +172,146 @@ namespace MacVNC
             output.Close();
         }
 
+        static void CheckPointerThrottle()
+        {
+            var throttle = new PointerThrottle(1000, 12);
+            long delay;
+            Check(throttle.Move(100, 10, 20, 1, out delay) && delay == 0, "First drag move sends immediately");
+            Check(!throttle.Move(103, 15, 25, 1, out delay) && delay == 9, "Intermediate drag move deferred");
+            Check(!throttle.Move(108, 30, 40, 1, out delay) && delay == 4, "Later drag move overwrites pending coordinate");
+            int x, y;
+            byte mask;
+            Check(!throttle.TryFlush(110, false, out x, out y, out mask), "Non-forced flush waits for interval");
+            Check(throttle.TryFlush(112, false, out x, out y, out mask) && x == 30 && y == 40 && mask == 1,
+                "Trailing flush delivers final drag coordinate");
+            Check(!throttle.Move(115, 50, 60, 1, out delay), "Subsequent move deferred within window");
+            Check(throttle.TryFlush(116, true, out x, out y, out mask) && x == 50 && y == 60 && mask == 1,
+                "Barrier flush delivers pending move before click or release");
+            Check(throttle.Move(117, 50, 60, 0, out delay), "Button change bypasses pending same-button throttle");
+            Check(!throttle.Move(130, 55, 65, 0, out delay, 40) && delay == 27, "Adaptive drag interval slows pointer flood");
+            Check(throttle.Move(157, 60, 70, 0, out delay, 40) && delay == 0, "Adaptive drag interval fires on deadline");
+        }
+
+        static void CheckDragCoalesceAndCleanup()
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                var accept = listener.BeginAcceptTcpClient(null, null);
+                int publishCount = 0;
+                int lastChangesCount = 0;
+                int topPixel = 0, bottomPixel = 0;
+                using (var client = new RfbClient(DisplayMode.Balanced))
+                using (var pass = new System.Security.SecureString())
+                {
+                    foreach (char c in "password") pass.AppendChar(c);
+                    client.Updated += () =>
+                    {
+                        client.Frames.TryPresent(f =>
+                        {
+                            publishCount++;
+                            lastChangesCount = f.Changes.Count;
+                            topPixel = f.Pixels[(100 * 800 + 100) * 4];
+                            bottomPixel = f.Pixels[(250 * 800 + 100) * 4];
+                            return true;
+                        });
+                    };
+                    client.Start(Device.Parse("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port.ToString(), "", false),
+                        new VncLogin(pass));
+                    PumpUntil(() => accept.IsCompleted);
+                    using (var peer = listener.EndAcceptTcpClient(accept))
+                    {
+                        peer.NoDelay = true;
+                        peer.ReceiveTimeout = 4000;
+                        var stream = peer.GetStream();
+                        var wire = new Wire(stream);
+                        // Handshake 800x600
+                        Send(stream, System.Text.Encoding.ASCII.GetBytes("RFB 003.008\n"));
+                        wire.Take(12);
+                        Send(stream, 1, 2);
+                        wire.Take(1);
+                        Send(stream, new byte[16]);
+                        wire.Take(16);
+                        Send(stream, 0, 0, 0, 0);
+                        wire.Take(1);
+                        Send(stream, 3, 32, 2, 88); // 800x600
+                        Send(stream, new byte[20]);
+                        wire.Take(20);
+                        wire.Take(2);
+                        wire.Take(wire.U16() * 4);
+                        Expect(wire, new byte[] { 3,0,0,0,0,0, 3,32, 2,88 }, "Drag test initial request");
+                        // Send tiny initial pixel update so session is ready
+                        Send(stream, 0,0,0,1, 0,0,0,0,0,1,0,1, 0,0,0,0, 1,2,3,0);
+                        Expect(wire, new byte[] { 3,1,0,0,0,0, 3,32, 2,88 }, "Initial incremental request");
+                        PumpUntil(() => publishCount == 1);
+
+                        // Start dragging: early prefetch must pause while dragging!
+                        client.SetDragging(true);
+                        publishCount = 0;
+                        // Send header for wide thin horizontal band: x=100, y=100, w=400, h=100 (Raw)
+                        Send(stream, 0,0,0,1, 0,100, 0,100, 1,144, 0,100, 0,0,0,0);
+                        bool earlyDuringDrag = peer.Client.Poll(25000, SelectMode.SelectRead);
+                        Check(!earlyDuringDrag, "Early prefetch paused during active drag");
+                        byte[] band1 = new byte[400 * 100 * 4];
+                        band1[0] = 77;
+                        Send(stream, band1);
+                        Expect(wire, new byte[] { 3,1,0,0,0,0, 3,32, 2,88 }, "Request sent after drag band decode");
+
+                        // Immediately send companion body (within 16ms drag-band coalesce window): x=100, y=200, w=400, h=300
+                        Send(stream, 0,0,0,1, 0,100, 0,200, 1,144, 1,44, 0,0,0,0);
+                        byte[] band2 = new byte[400 * 300 * 4];
+                        band2[(50 * 400) * 4] = 88;
+                        Send(stream, band2);
+                        Expect(wire, new byte[] { 3,1,0,0,0,0, 3,32, 2,88 }, "Request sent after companion body");
+                        PumpUntil(() => bottomPixel == 88);
+                        Check(publishCount == 1 && topPixel == 77 && bottomPixel == 88,
+                            "Split horizontal drag band coalesced with companion body into one frame");
+
+                        // End drag -> verify targeted post-drag non-incremental cleanup arrives automatically
+                        // Drag bounds were (100,100)..(500,500), +128 margin clamped to 800x600 -> (0,0,628,600)
+                        client.SetDragging(false, true);
+                        Expect(wire, new byte[] { 3,0, 0,0, 0,0, 2,116, 2,88 },
+                            "Post-drag targeted non-incremental cleanup covers drag bounds with margin");
+
+                        // Manual full refresh
+                        client.RequestFullRefresh();
+                        Expect(wire, new byte[] { 3,0, 0,0, 0,0, 3,32, 2,88 }, "Manual full refresh requests entire screen");
+                    }
+                }
+            }
+            finally { listener.Stop(); }
+        }
+
+        static void CheckRemoteCursor()
+        {
+            byte[] pixels32 = { 10,20,30,0, 40,50,60,0, 70,80,90,0, 100,110,120,0 };
+            byte[] mask2x2 = { 0xC0, 0x80 }; // top row opaque, bottom-left opaque, bottom-right transparent
+            var buf = new byte[pixels32.Length + mask2x2.Length];
+            Buffer.BlockCopy(pixels32, 0, buf, 0, pixels32.Length);
+            Buffer.BlockCopy(mask2x2, 0, buf, pixels32.Length, mask2x2.Length);
+            var c32 = RemoteCursor.Read(Data(buf), 1, 1, 2, 2, 4);
+            bool owned;
+            var wpf32 = c32.CreateWpfCursor(out owned);
+            Check(owned && wpf32 != null, "32-bit remote cursor builds owned native cursor");
+            if (owned) wpf32.Dispose();
+
+            byte[] pixels16 = { 0x1F, 0x00, 0xE0, 0x07, 0x00, 0xF8, 0xFF, 0xFF };
+            var buf16 = new byte[pixels16.Length + mask2x2.Length];
+            Buffer.BlockCopy(pixels16, 0, buf16, 0, pixels16.Length);
+            Buffer.BlockCopy(mask2x2, 0, buf16, pixels16.Length, mask2x2.Length);
+            var c16 = RemoteCursor.Read(Data(buf16), 99, 99, 2, 2, 2);
+            var wpf16 = c16.CreateWpfCursor(out owned);
+            Check(owned && wpf16 != null, "16-bit RGB565 remote cursor builds owned native cursor");
+            if (owned) wpf16.Dispose();
+
+            var empty = RemoteCursor.Read(Data(), 0, 0, 0, 0, 4);
+            var wpfEmpty = empty.CreateWpfCursor(out owned);
+            Check(!owned && wpfEmpty == System.Windows.Input.Cursors.None, "Empty remote cursor hides local pointer");
+
+            Reject<InvalidDataException>(() => RemoteCursor.Read(Data(), 0, 0, 513, 1, 4), "Bound remote cursor size");
+        }
+
         static void CheckPacing()
         {
             // A 1 kHz counter has a fractional number of ticks per frame.
@@ -206,14 +349,27 @@ namespace MacVNC
         {
             byte[] pixels = new byte[24];
             Send(stream, 0,0,0,0); // empty update
+            // Send a 2x2 Cursor (-239) pseudo-rectangle before pixel updates.
+            Send(stream, 0,0,0,1, 0,1,0,1, 0,2,0,2, 255,255,255,17,
+                255,255,255,0, 0,0,0,0, 0,0,0,0, 255,255,255,0, 0xC0, 0x80);
             for (int i = 1; i <= 60; ++i)
                 Send(stream, 0,0,0,1, 0,(byte)(i%3),0,0,0,1,0,1, 0,0,0,0, (byte)i,0,0,0);
             PumpUntil(() => { image.CopyPixels(pixels,12,0); return pixels[0] == 60; });
             Check(pixels[4] == 58 && pixels[8] == 59 && pixels[12] == 10, "Server push merges partial changes");
+            var watch = shell.Get<CheckBox>("Watch");
+            Check(watch.IsChecked == true && shell.Get<Image>("Screen").Cursor == null, "View-only keeps default local cursor");
+            watch.IsChecked = false;
+            watch.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            PumpUntil(() => shell.Get<Image>("Screen").Cursor != null);
+            Check(shell.Get<Image>("Screen").Cursor != null, "Remote cursor applied on screen in control mode");
+            watch.IsChecked = true;
+            watch.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Check(shell.Get<Image>("Screen").Cursor == null, "Returning to view-only restores local cursor");
             var status = shell.Get<TextBlock>("Resolution");
             PumpUntil(() => status.Text.Contains("iB/s"));
             Check(status.Text.Contains("/60 FPS") && status.ToolTip.ToString().Contains("连续推送") &&
-                status.ToolTip.ToString().Contains("解码"), "Show actual FPS, target, decoder rate and push mode");
+                status.ToolTip.ToString().Contains("本地光标") && status.ToolTip.ToString().Contains("解码"),
+                "Show actual FPS, target, decoder rate, local cursor and push mode");
 
             Send(stream,0,0,0,1, 0,0,0,0,0,5,0,4, 255,255,255,33);
             Expect(wire,new byte[]{150,1,0,0,0,0,0,5,0,4}, "Push region follows resize without per-frame polling");

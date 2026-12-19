@@ -131,6 +131,8 @@ namespace MacVNC
             {
                 StopPacing();
                 statsTimer.Stop();
+                moveFlushTimer.Stop();
+                ClearRemoteCursor();
                 if (session != null) { session.Dispose(); session = null; }
             };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e)
@@ -344,6 +346,10 @@ namespace MacVNC
                 return true;
             });
             current.Updated += pacer.Notify;
+            current.CursorUpdated += cursor => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                if (session == current) ApplyRemoteCursor(cursor);
+            }));
             current.Ended += message => Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (session == current) EndSession(message);

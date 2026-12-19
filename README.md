@@ -39,13 +39,13 @@ Choose a mode between **保存设备地址** and **仅查看** before connecting
 
 | Mode | When to use it |
 | --- | --- |
-| **均衡** (Balanced, default) | For everyday use and full color. Requests 32-bit pixels and offers lossless Zlib and ZRLE compression. |
-| **流畅** (Smooth) | For slow scrolling or delayed dragging on a limited connection. RGB565 uses two bytes per raw pixel instead of four. Color gradients can show banding. |
-| **兼容** (Compatible) | If you see a blank screen or incorrect colors, reconnect with the 0.2 encoding list and 32-bit pixels. This mode requests the next update after decoding the current one. |
+| **流畅** (Smooth, default) | Default mode for faster response and smoother dragging. Uses RGB565 (2 bytes per raw pixel instead of 4) and prefers ZRLE compression with local cursor rendering. Color gradients can show slight banding. |
+| **均衡** (Balanced) | For full 32-bit color. Prefers ZRLE and Zlib lossless compression with local cursor rendering. |
+| **兼容** (Compatible) | If you see a blank screen or incorrect colors, reconnect with the legacy Hextile/Raw encoding list and 32-bit pixels. This mode requests the next update after decoding the current one. |
 
 ### Reading the frame rate
 
-The toolbar shows **actual / target FPS** and the incoming data rate. For example, **48/60 FPS** means the client submitted about 48 updates per second to WPF. The target is 60. A static desktop can show zero. The client keeps the last image on screen without counting it again.
+The toolbar shows **actual / target FPS**, the active encoding, and the incoming data rate. For example, **48/60 FPS · ZRLE** means the client submitted about 48 updates per second to WPF using ZRLE. The target is 60. A static desktop can show zero. The client keeps the last image on screen without counting it again.
 
 Hover over the resolution to see the encoding, decoded updates per second, and whether the server is pushing changes or answering incremental requests. The client enables [continuous updates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#enablecontinuousupdates) only after the server confirms support. Compatible mode always uses requests.
 

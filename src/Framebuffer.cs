@@ -1,19 +1,55 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Net.Sockets;
 
 namespace MacVNC
 {
     internal sealed class Wire
     {
         readonly Stream stream;
+        readonly NetworkStream network;
+        readonly Socket socket;
         readonly byte[] buffer;
         int pos, end;
         public long BytesRead { get; private set; }
         public bool HasBufferedData { get { return pos < end; } }
-        public Wire(Stream stream, int bufferSize = 0)
+        public bool HasDataAvailable
+        {
+            get
+            {
+                if (pos < end) return true;
+                if (network == null) return false;
+                try { return network.DataAvailable; }
+                catch { return false; }
+            }
+        }
+        public Wire(Stream stream, int bufferSize = 0, Socket socket = null)
         {
             this.stream = stream;
+            network = stream as NetworkStream;
+            this.socket = socket;
             if (bufferSize > 0) buffer = new byte[bufferSize];
+        }
+
+        public bool WaitForData(int timeoutMs, Func<bool> stop)
+        {
+            if (HasDataAvailable) return true;
+            if (socket == null || timeoutMs <= 0) return false;
+            long deadline = Stopwatch.GetTimestamp() + Math.Max(1L, Stopwatch.Frequency * timeoutMs / 1000);
+            while (!stop())
+            {
+                long left = deadline - Stopwatch.GetTimestamp();
+                if (left <= 0) return HasDataAvailable;
+                int sliceUs = (int)Math.Min(4000L, Math.Max(500L, left * 1000000L / Stopwatch.Frequency));
+                try
+                {
+                    if (socket.Poll(sliceUs, SelectMode.SelectRead))
+                        return socket.Available > 0;
+                }
+                catch { return false; }
+            }
+            return false;
         }
 
         void Refill()
@@ -154,12 +190,24 @@ namespace MacVNC
 
         void Fill(int x, int y, int w, int h, byte[] color)
         {
+            byte[] pixels = Pixels;
             int start = Offset(x, y);
-            int bytes = w * Bpp;
-            for (int i = start; i < start + bytes; i += Bpp)
+            int end = start + w * Bpp;
+            if (Bpp == 4)
             {
-                Pixels[i] = color[0]; Pixels[i+1] = color[1];
-                if (Bpp == 4) { Pixels[i+2] = color[2]; Pixels[i+3] = color[3]; }
+                byte c0 = color[0], c1 = color[1], c2 = color[2], c3 = color[3];
+                for (int i = start; i < end; i += 4)
+                {
+                    pixels[i] = c0; pixels[i + 1] = c1; pixels[i + 2] = c2; pixels[i + 3] = c3;
+                }
+            }
+            else
+            {
+                byte c0 = color[0], c1 = color[1];
+                for (int i = start; i < end; i += 2)
+                {
+                    pixels[i] = c0; pixels[i + 1] = c1;
+                }
             }
             if (h > 1) RepeatRows(x, y, w, h);
         }

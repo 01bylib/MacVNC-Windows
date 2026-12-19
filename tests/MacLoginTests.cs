@@ -115,12 +115,13 @@ namespace MacVNC
                                 wire.Take(2);
                                 wire.Take(wire.U16() * 4);
                                 Expect(wire,new byte[]{3,0,0,0,0,0,0,2,0,1}, "First request after Mac login");
-                                Send(stream,0,0,0,1, 0,0,0,0,0,2,0,1, 0,0,0,0, 42,31,20,0, 11,12,13,0);
+                                Send(stream,0,0,0,1, 0,0,0,0,0,2,0,1, 0,0,0,0, 0x1F,0x00, 0x00,0xF8);
                                 PumpUntil(() => shell.Get<Image>("Screen").Source != null);
                                 var image = (BitmapSource)shell.Get<Image>("Screen").Source;
-                                byte[] pixels = new byte[8];
-                                image.CopyPixels(pixels,8,0);
-                                Check(pixels[0] == 42 && pixels[6] == 13, "Mac account login to WPF first frame");
+                                byte[] pixels = new byte[4];
+                                image.CopyPixels(pixels,4,0);
+                                Check(image.Format == System.Windows.Media.PixelFormats.Bgr565 &&
+                                    pixels[0] == 0x1F && pixels[3] == 0xF8, "Mac account login to WPF first frame (default smooth)");
                                 var saved = new AddressBook(data);
                                 string json = File.ReadAllText(data);
                                 Check(saved.Items.Count == 1 && !json.Contains("dev") && !json.Contains("Test-"),

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -14,17 +15,26 @@ namespace MacVNC
     internal sealed class RfbClient : IDisposable
     {
         readonly object sync = new object();
+        readonly object dragGate = new object();
         readonly Outbox output = new Outbox();
         public readonly FrameMailbox Frames = new FrameMailbox();
         public readonly DisplayMode Mode;
         public long ReceivedBytes { get { return input == null ? 0L : input.BytesRead; } }
         public volatile string LastEncoding = "";
+        volatile int lastUpdateMs;
+        public int LastUpdateMs { get { return lastUpdateMs; } }
         long decoded;
         public long DecodedUpdates { get { return Interlocked.Read(ref decoded); } }
         bool continuousOffered;
         volatile bool continuous;
         public bool Continuous { get { return continuous; } }
-        public RfbClient(DisplayMode mode = DisplayMode.Balanced) { Mode = mode; }
+        volatile bool hasRemoteCursor;
+        public bool HasRemoteCursor { get { return hasRemoteCursor; } }
+        volatile bool dragging;
+        bool cleanupArmed, dragBoundsValid;
+        int dragX1, dragY1, dragX2, dragY2;
+        Timer cleanupTimer;
+        public RfbClient(DisplayMode mode = DisplayMode.Smooth) { Mode = mode; }
         volatile bool closed;
         TcpClient client;
         NetworkStream network;
@@ -32,6 +42,7 @@ namespace MacVNC
         Framebuffer frame;
         string sendFailure;
         public event Action Updated;
+        public event Action<RemoteCursor> CursorUpdated;
         public event Action<string> Progress;
         public event Action<string> Ended;
 
@@ -51,23 +62,56 @@ namespace MacVNC
             {
                 Connect(device);
                 network = client.GetStream();
-                input = new Wire(network, 65536);
+                input = new Wire(network, 262144, client.Client);
                 if (Progress != null) Progress(login is MacLogin ? "正在验证 Mac 账户…" : "正在验证 VNC 密码…");
                 Handshake(login);
                 if (Progress != null) Progress("正在接收桌面…");
                 new Thread(WriteLoop) { IsBackground = true, Name = "VNC writer" }.Start();
                 Request(false);
                 bool received = false;
+                bool pendingPublish = false;
+                int burst = 0;
+                long burstStart = 0;
+                const int MaxBurstUpdates = 8;
+                long normalBurstTicks = Math.Max(1L, Stopwatch.Frequency * 4 / 1000);
+                long dragBurstTicks = Math.Max(1L, Stopwatch.Frequency * 24 / 1000);
                 while (!closed)
                 {
+                    long limit = dragging ? dragBurstTicks : normalBurstTicks;
+                    if (pendingPublish && (!input.HasDataAvailable || burst >= MaxBurstUpdates ||
+                        Stopwatch.GetTimestamp() - burstStart >= limit))
+                    {
+                        FlushFrame(ref pendingPublish, ref burst);
+                    }
                     switch (input.Byte())
                     {
                         case 0:
-                            if (Update())
+                            bool resized, isDragBand;
+                            if (Update(!pendingPublish, out resized, out isDragBand))
                             {
                                 if (!received) { client.ReceiveTimeout = 0; received = true; }
                                 Interlocked.Increment(ref decoded);
-                                if (Updated != null && Frames.Publish(frame)) Updated();
+                                if (!pendingPublish)
+                                {
+                                    pendingPublish = true;
+                                    burst = 1;
+                                    burstStart = Stopwatch.GetTimestamp();
+                                }
+                                else burst++;
+                                bool more = input.HasDataAvailable;
+                                if (!more && isDragBand && burst == 1)
+                                    more = input.WaitForData(16, () => closed);
+                                long burstLimit = dragging ? dragBurstTicks : normalBurstTicks;
+                                if (!more || burst >= MaxBurstUpdates ||
+                                    Stopwatch.GetTimestamp() - burstStart >= burstLimit)
+                                {
+                                    FlushFrame(ref pendingPublish, ref burst);
+                                }
+                            }
+                            else if (resized)
+                            {
+                                pendingPublish = false;
+                                burst = 0;
                             }
                             break;
                         case 150: ContinuousNotice(); break;
@@ -116,7 +160,14 @@ namespace MacVNC
                 lock (sync)
                 {
                     if (closed) throw new ObjectDisposedException("client");
-                    client = new TcpClient(ip.AddressFamily) { NoDelay = true, SendTimeout = 6000, ReceiveTimeout = 15000 };
+                    client = new TcpClient(ip.AddressFamily)
+                    {
+                        NoDelay = true,
+                        SendTimeout = 6000,
+                        ReceiveTimeout = 15000,
+                        ReceiveBufferSize = 524288,
+                        SendBufferSize = 65536
+                    };
                 }
                 try
                 {
@@ -182,48 +233,193 @@ namespace MacVNC
                 : new byte[] { 0,0,0,0, 32,24,0,1, 0,255,0,255,0,255, 16,8,0, 0,0,0 });
             Write(Mode == DisplayMode.Compatible
                 ? new byte[] { 2,0,0,4, 0,0,0,1, 0,0,0,5, 0,0,0,0, 255,255,255,33 }
-                : new byte[] { 2,0,0,7, 0,0,0,1, 0,0,0,6, 0,0,0,16, 0,0,0,5, 0,0,0,0,
-                    255,255,255,33, 255,255,254,199 }); // DesktopSize (-223), ContinuousUpdates (-313)
+                : new byte[] { 2,0,0,9,
+                    0,0,0,1,          // CopyRect (1)
+                    0,0,0,16,         // ZRLE (16) - preferred over raw Zlib (3-byte CPIXEL + tiles/RLE)
+                    0,0,0,6,          // Zlib (6)
+                    0,0,0,5,          // Hextile (5)
+                    0,0,0,0,          // Raw (0)
+                    255,255,255,33,   // DesktopSize (-223)
+                    255,255,255,17,   // Cursor (-239)
+                    255,255,255,1,    // CompressionLevel 1 (-255)
+                    255,255,254,199   // ContinuousUpdates (-313)
+                });
         }
 
-        bool Update()
+        void FlushFrame(ref bool pendingPublish, ref int burst)
         {
+            pendingPublish = false;
+            burst = 0;
+            if (Updated != null && Frames.Publish(frame)) Updated();
+        }
+
+        bool Update(bool firstInBurst, out bool resized, out bool isDragBand)
+        {
+            resized = false;
+            isDragBand = false;
             input.Byte();
             int count = input.U16();
+            long start = Stopwatch.GetTimestamp();
             bool requested = continuous;
+            bool allowPrefetch = Mode != DisplayMode.Compatible && !dragging && lastUpdateMs < 20;
+            bool hasPixels = false;
+            int minX = int.MaxValue, minY = int.MaxValue, maxX = 0, maxY = 0;
             for (int i = 0; i < count; i++)
             {
                 int x = input.U16(), y = input.U16(), w = input.U16(), h = input.U16(), encoding = input.I32();
                 if (encoding == -223)
                 {
                     if (i != count - 1) throw new InvalidDataException("远端尺寸更新顺序无效。");
-                    if (i == 0) Frames.BeforeDecode(frame);
+                    if (firstInBurst && !hasPixels) Frames.BeforeDecode(frame);
                     frame.Resize(w, h);
+                    ResetDragTracking();
                     if (continuous) EnableContinuous();
                     Request(false);
+                    resized = true;
                     // Keep the last picture until actual pixels arrive for the new size.
                     return false;
                 }
+                if (encoding == -239)
+                {
+                    if (Mode == DisplayMode.Compatible)
+                        throw new InvalidDataException("远端使用了未协商的编码。");
+                    var cursor = RemoteCursor.Read(input, x, y, w, h, frame.Bpp);
+                    hasRemoteCursor = true;
+                    if (CursorUpdated != null) CursorUpdated(cursor);
+                    continue;
+                }
                 if (Mode == DisplayMode.Compatible && (encoding == 6 || encoding == 16))
                     throw new InvalidDataException("远端使用了未协商的编码。");
-                // Pipeline one incremental request with this update's payload/decoding.
-                if (!requested && Mode != DisplayMode.Compatible)
+                // Pipeline one incremental request only when idle/fast; during drags or slow
+                // transfers wait until decode completes so the server coalesces split layers.
+                if (!requested && allowPrefetch)
                 {
                     Request(true);
                     requested = true;
                 }
-                if (i == 0)
+                if (!hasPixels)
                 {
-                    // Issue the next request before any potentially expensive snapshot copy.
-                    Frames.BeforeDecode(frame);
-                    frame.ResetDirty();
+                    if (firstInBurst)
+                    {
+                        // Issue the next request before any potentially expensive snapshot copy.
+                        Frames.BeforeDecode(frame);
+                        frame.ResetDirty();
+                    }
+                    hasPixels = true;
                 }
                 frame.Decode(input, encoding, x, y, w, h);
-                LastEncoding = encoding == 6 ? "Zlib" : encoding == 16 ? "ZRLE" :
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x + w > maxX) maxX = x + w;
+                if (y + h > maxY) maxY = y + h;
+                LastEncoding = encoding == 16 ? "ZRLE" : encoding == 6 ? "Zlib" :
                     encoding == 5 ? "Hextile" : encoding == 1 ? "CopyRect" : "Raw";
             }
             if (!requested) Request(true);
-            return count != 0;
+            if (hasPixels)
+            {
+                int elapsedMs = (int)Math.Min(10000L, (Stopwatch.GetTimestamp() - start) * 1000L / Stopwatch.Frequency);
+                lastUpdateMs = elapsedMs;
+                int spanW = maxX - minX, spanH = maxY - minY;
+                if (dragging && spanH <= 260 && spanW >= 320 && spanW >= spanH * 2)
+                    isDragBand = true;
+                RecordDragRegion(minX, minY, maxX, maxY);
+            }
+            return hasPixels;
+        }
+
+        void ResetDragTracking()
+        {
+            lock (dragGate)
+            {
+                cleanupArmed = false;
+                dragBoundsValid = false;
+                if (cleanupTimer != null) cleanupTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+        }
+
+        void RecordDragRegion(int x1, int y1, int x2, int y2)
+        {
+            if (!dragging && !cleanupArmed) return;
+            lock (dragGate)
+            {
+                if (!dragging && !cleanupArmed) return;
+                if (!dragBoundsValid)
+                {
+                    dragX1 = x1; dragY1 = y1; dragX2 = x2; dragY2 = y2;
+                    dragBoundsValid = true;
+                }
+                else
+                {
+                    if (x1 < dragX1) dragX1 = x1;
+                    if (y1 < dragY1) dragY1 = y1;
+                    if (x2 > dragX2) dragX2 = x2;
+                    if (y2 > dragY2) dragY2 = y2;
+                }
+                // If a large trailing drag update arrives right after MouseUp, give it a brief
+                // settle window before issuing the targeted cleanup refresh.
+                if (cleanupArmed && !dragging && (long)(x2 - x1) * (y2 - y1) >= 10000L && cleanupTimer != null)
+                    cleanupTimer.Change(120, Timeout.Infinite);
+            }
+        }
+
+        public void SetDragging(bool active, bool scheduleCleanup = false)
+        {
+            lock (dragGate)
+            {
+                if (active)
+                {
+                    dragging = true;
+                    cleanupArmed = false;
+                    dragBoundsValid = false;
+                    if (cleanupTimer != null) cleanupTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                    return;
+                }
+                dragging = false;
+                if (!scheduleCleanup || closed || frame == null)
+                {
+                    cleanupArmed = false;
+                    if (cleanupTimer != null) cleanupTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                    return;
+                }
+                cleanupArmed = true;
+                if (cleanupTimer == null)
+                    cleanupTimer = new Timer(RunDragCleanup, null, 150, Timeout.Infinite);
+                else
+                    cleanupTimer.Change(150, Timeout.Infinite);
+            }
+        }
+
+        void RunDragCleanup(object state)
+        {
+            int x = 0, y = 0, w = 0, h = 0;
+            lock (dragGate)
+            {
+                if (closed || dragging || !cleanupArmed || frame == null || !dragBoundsValid)
+                {
+                    cleanupArmed = false;
+                    return;
+                }
+                const int Margin = 128;
+                int fw = frame.Width, fh = frame.Height;
+                x = Math.Max(0, dragX1 - Margin);
+                y = Math.Max(0, dragY1 - Margin);
+                int right = Math.Min(fw, dragX2 + Margin);
+                int bottom = Math.Min(fh, dragY2 + Margin);
+                w = right - x;
+                h = bottom - y;
+                cleanupArmed = false;
+                dragBoundsValid = false;
+            }
+            if (w > 0 && h > 0 && !closed)
+                RequestRegion(false, x, y, w, h);
+        }
+
+        public void RequestFullRefresh()
+        {
+            var current = frame;
+            if (closed || current == null) return;
+            RequestRegion(false, 0, 0, current.Width, current.Height);
         }
 
         void ContinuousNotice()
@@ -254,8 +450,14 @@ namespace MacVNC
 
         void Request(bool incremental)
         {
-            int w = frame.Width, h = frame.Height;
-            Enqueue(new byte[] { 3, (byte)(incremental ? 1 : 0), 0,0,0,0,
+            RequestRegion(incremental, 0, 0, frame.Width, frame.Height);
+        }
+
+        void RequestRegion(bool incremental, int x, int y, int w, int h)
+        {
+            if (w <= 0 || h <= 0) return;
+            Enqueue(new byte[] { 3, (byte)(incremental ? 1 : 0),
+                (byte)(x >> 8), (byte)x, (byte)(y >> 8), (byte)y,
                 (byte)(w >> 8), (byte)w, (byte)(h >> 8), (byte)h });
         }
 
@@ -296,6 +498,12 @@ namespace MacVNC
                 closed = true;
                 output.Close();
                 if (client != null) client.Close();
+            }
+            lock (dragGate)
+            {
+                dragging = false;
+                cleanupArmed = false;
+                if (cleanupTimer != null) { cleanupTimer.Dispose(); cleanupTimer = null; }
             }
         }
     }
