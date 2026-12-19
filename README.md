@@ -1,14 +1,30 @@
-# MacVNC 0.4 · Control your Mac from Windows
+# MacVNC 0.4 · Direct LAN Remote Desktop for Mac on Windows
 
 **English** · [简体中文](README.zh-CN.md)
 
-MacVNC is a Windows remote desktop client built with C# and WPF. It connects to the Screen Sharing service built into macOS. Sign in with your Mac username and password to view or control the desktop.
+MacVNC is a Windows remote desktop client built specifically for **direct Local Area Network (LAN)** connections to a Mac. It requires **no third-party server installed on macOS**—it talks directly to macOS’s built-in **Screen Sharing (`screensharingd`)** service over your local network with no cloud relay and no third-party account.
 
-[Build from source](#build-from-source) · [First connection](#first-connection) · [Design notes (Chinese)](docs/Design.md) · [Test results (Chinese)](docs/Verification.md)
-
-**What’s new in 0.4** — All display modes now target **60 FPS**. The client evens out small variations in arrival times and combines pending updates. In a [local 1080p test](docs/Verification.md), 60 incoming updates per second yielded 60.00 bitmap writes per second. A physical Mac has yet to be tested with 0.4.
+[LAN Focus & How It Works](#lan-focus--how-it-works) · [Build from source](#build-from-source) · [First connection](#first-connection) · [Design notes (Chinese)](docs/Design.md) · [Test results (Chinese)](docs/Verification.md)
 
 ![MacVNC connection window with address, username, and password fields](docs/home.png)
+
+## LAN Focus & How It Works
+
+### 1. Designed for Direct LAN Connections
+- **Direct local TCP connection**: Connects directly from Windows to your Mac over **TCP port 5900** on the same LAN (or inside a trusted VPN / encrypted tunnel). There is **no cloud server, no relay, and no telemetry**—display and input traffic stay inside your local network.
+- **Recommended network**: Use **wired Ethernet or 5 GHz Wi-Fi** for best responsiveness (2.4 GHz Wi-Fi can bottleneck high-DPI Retina window dragging).
+- **Security boundary**: Never expose port 5900 directly to the public internet. While ARD login credentials are encrypted, standard RFB screen and input streams are unencrypted; use a VPN or SSH tunnel outside a trusted LAN.
+
+### 2. What It Is Built On
+| Layer | Implementation |
+| --- | --- |
+| **Mac Host Side** | Connects directly to macOS’s built-in **Screen Sharing / Remote Management daemon (`screensharingd`)** — zero software to install on the Mac. |
+| **Protocol** | Pure custom **RFB (VNC) client** (RFC 6143), supporting RFB 3.3 / 3.7 / 3.8 and Apple’s `RFB 003.889` handshake. |
+| **Authentication** | Implements **Apple Remote Desktop (ARD, security type 30)** native Mac account login using Windows **CNG (`bcrypt.dll`)** ephemeral Diffie-Hellman key agreement + MD5 + AES, plus optional legacy VNC password auth (type 2). |
+| **Encoding & Drag Optimizations** | Defaults to **Smooth mode (16-bit RGB565)** alongside 32-bit BGR32; prioritizes **ZRLE** ahead of Zlib, Hextile, CopyRect, and Raw; supports `DesktopSize (-223)`, native local `Cursor (-239)`, `CompressionLevel (-255)`, `ContinuousUpdates (-313)`, split-band drag coalescing, adaptive request pipelining, and post-drag targeted cleanup refreshes. |
+| **Windows Client Stack** | **C# + .NET Framework 4.8 + native WPF**, compiled via Windows’ built-in `csc.exe` into a **single standalone EXE** (no Electron, no browser engine, no external DLLs). Uses dirty-region `WriteableBitmap` updates and Windows high-resolution waitable timers targeting **60 FPS**. |
+
+> **Note**: macOS exposes standard RFB rectangle compression (not Apple’s proprietary UDP hardware video stream) to non-Apple clients, so real-world frame rate depends on LAN bandwidth and Mac-side encoding speed. Default **Smooth** (16-bit) mode keeps payload size and drag latency low.
 
 ## Build from source
 

@@ -1,14 +1,30 @@
-# MacVNC 0.4 · Windows 上的 Mac 远程桌面
+# MacVNC 0.4 · Windows 局域网直连 Mac 远程桌面
 
 [English](README.md) · **简体中文**
 
-MacVNC 是一款用 C# 和 WPF 开发的 Windows 远程桌面客户端。开启 macOS 自带的屏幕共享后，就可以用 Mac 本机账户登录，在 Windows 上查看和操作远程桌面。
+MacVNC 是一款**面向局域网（LAN）直连**的 Windows 远程桌面客户端，**无需在 Mac 上安装任何第三方软件**，直接连接 macOS 系统自带的「屏幕共享（`screensharingd`）」。无云端中继、无第三方账号，打开即用，默认使用 Mac 本机账户登录。
 
-[从源码构建](#从源码构建) · [首次使用](#首次使用) · [界面与技术设计](docs/Design.md) · [验证记录与真机清单](docs/Verification.md)
-
-**0.4 更新**　三种画面模式均以 **60 FPS** 为目标。客户端会合并待显示的变化，并根据画面到达时间减轻网络抖动。每秒输入 60 次更新时，[本机 1080p 模拟测试](docs/Verification.md)测得每秒提交 60.00 次。0.4 的真实 Mac 帧率仍待验证。
+[核心定位与实现原理](#核心定位与实现原理) · [从源码构建](#从源码构建) · [首次使用](#首次使用) · [界面与技术设计](docs/Design.md) · [验证记录](docs/Verification.md)
 
 ![快速连接的 WPF 实际渲染](docs/home.png)
+
+## 核心定位与实现原理
+
+### 1. 专为局域网（LAN）直连设计
+- **纯内网点对点直连**：Windows 通过 **TCP 5900** 直接连接同一局域网（或受控 VPN / 内网隧道）中的 Mac，**不经过任何云端服务器或中继节点**，画面与键鼠数据不出内网。
+- **网络建议**：推荐使用 **有线以太网或 5 GHz Wi-Fi**（2.4 GHz Wi-Fi 在 Retina 高分屏拖窗时容易成为带宽瓶颈）。
+- **安全边界**：切勿将 5900 端口直接映射到公网（除登录认证阶段加密凭据外，标准 RFB 桌面与输入流本身未加密，跨网访问请使用 VPN / SSH 隧道）。
+
+### 2. 基于什么实现
+| 层级 | 实现方式 |
+| --- | --- |
+| **Mac 服务端** | 直接复用 macOS 系统内置的 **屏幕共享 / 远程管理服务（`screensharingd`）**，Mac 端零安装、零后台插件。 |
+| **通信协议** | 原生自研 **RFB（VNC）协议客户端**（RFC 6143），兼容 RFB 3.3 / 3.7 / 3.8 及 Apple `RFB 003.889` 握手协商。 |
+| **身份认证** | 默认基于 Windows 原生加密 API **CNG（`bcrypt.dll`）** 实现 **Apple Remote Desktop（ARD，安全类型 30）** 的 Diffie-Hellman 临时密钥协商 + MD5 + AES 账户认证；同时支持传统 VNC 密码（安全类型 2）。 |
+| **画面编码与流畅优化** | 默认启用 **「流畅」模式（16 位 RGB565）**，并支持 32 位 BGR32；编码优先 **ZRLE**，兼容 Zlib、Hextile、CopyRect、Raw；支持 `DesktopSize (-223)` 分辨率自适应、`Cursor (-239)` 本地原生硬件光标、`CompressionLevel (-255)`、`ContinuousUpdates (-313)`，以及拖动窄条合并、自适应请求流水线与松手后局部补刷。 |
+| **Windows 客户端栈** | **C# + .NET Framework 4.8 + 原生 WPF**，调用 Windows 系统自带的 `csc.exe` 即可编译为**单一独立 EXE**，无 Electron / 浏览器内核 / 外部 DLL 依赖；采用 `WriteableBitmap` 局部脏区更新与 Windows 高分辨率等待计时器实现 **60 FPS** 呈现节拍。 |
+
+> **说明**：由于 macOS 对非苹果客户端开放的是标准 RFB 矩形压缩而非 Apple 私有 UDP 硬件视频流（高性能模式），在高分屏或复杂壁纸下帧率取决于局域网带宽与 Mac 端编码速度，默认「流畅」模式可显著降低传输体积与拖窗延迟。
 
 ## 从源码构建
 
