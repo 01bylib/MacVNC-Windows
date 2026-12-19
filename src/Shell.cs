@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("MacVNC")]
 [assembly: AssemblyDescription("Windows 远程桌面客户端")]
-[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacVNC
@@ -64,7 +64,7 @@ namespace MacVNC
 
         public Shell(string path)
         {
-            Title = "MacVNC 0.2";
+            Title = "MacVNC 0.3";
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = Math.Min(1060, SystemParameters.WorkArea.Width);
             Height = Math.Min(704, SystemParameters.WorkArea.Height);
@@ -126,10 +126,14 @@ namespace MacVNC
                 else if (e.LeftButton == MouseButtonState.Pressed) DragMove();
             };
             SizeChanged += delegate { Layout(ActualWidth, ActualHeight); };
-            Closed += delegate { if (session != null) session.Dispose(); };
+            Closed += delegate
+            {
+                statsTimer.Stop();
+                if (session != null) { session.Dispose(); session = null; }
+            };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
-                if (page == "Viewer" || e.Key != Key.Escape) return;
+                if (page == "Viewer" || e.Key != Key.Escape || Get<ComboBox>("Quality").IsDropDownOpen) return;
                 if (page == "Pending") EndSession("");
                 else if (page == "Help") Back();
                 else if (editMode) Library();
@@ -222,7 +226,7 @@ namespace MacVNC
             LabelText("ActionText", edit ? "保存设备" : "连接");
             ShowPart("AliasBlock", edit);
             ShowPart("CancelEdit", edit);
-            foreach (var part in new [] { "Notice", "SecretBlock", "Remember", "ActionIcon" }) ShowPart(part, !edit);
+            foreach (var part in new [] { "Notice", "SecretBlock", "Remember", "ActionIcon", "Quality" }) ShowPart(part, !edit);
             Page("Form");
             if (edit) alias.Focus();
             else if (d != null) username.Focus();
@@ -314,15 +318,25 @@ namespace MacVNC
             LabelText("Status", "正在连接…");
             LabelText("Target", d.Address);
             Page("Pending");
-            var current = new RfbClient();
+            var current = new RfbClient((DisplayMode)Get<ComboBox>("Quality").SelectedIndex);
             session = current;
             current.Progress += message => Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (session == current) LabelText("Status", message);
             }));
-            current.Updated += frame => Dispatcher.Invoke(new Action(() =>
+            Action present = null;
+            present = () =>
             {
                 if (session != current) return;
+                if (!current.Frames.TryPresent(TryDisplayFrame))
+                {
+                    // Retry on the next UI tick rather than blocking on WPF's render thread.
+                    var retry = new DispatcherTimer(DispatcherPriority.Input, Dispatcher);
+                    retry.Interval = TimeSpan.FromMilliseconds(8);
+                    retry.Tick += delegate { retry.Stop(); present(); };
+                    retry.Start();
+                    return;
+                }
                 if (page == "Pending")
                 {
                     if (remember.IsChecked == true && book != null)
@@ -334,8 +348,8 @@ namespace MacVNC
                     }
                     StartViewer(d);
                 }
-                DisplayFrame(frame);
-            }), DispatcherPriority.Render);
+            };
+            current.Updated += () => Dispatcher.BeginInvoke(DispatcherPriority.Input, present);
             current.Ended += message => Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (session == current) EndSession(message);

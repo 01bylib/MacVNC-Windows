@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Input;
+using System.Windows.Threading;
+using System.Diagnostics;
 
 namespace MacVNC
 {
@@ -19,9 +21,14 @@ namespace MacVNC
         CheckBox watch, command;
         byte buttons;
         int lastX, lastY;
+        readonly DispatcherTimer statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        readonly Stopwatch statsClock = new Stopwatch();
+        long lastBytes;
+        int presented;
 
         void InitViewer()
         {
+            statsTimer.Tick += delegate { UpdateStats(); };
             screen = Get<Image>("Screen");
             viewport = Get<ScrollViewer>("Viewport");
             watch = Get<CheckBox>("Watch");
@@ -45,7 +52,7 @@ namespace MacVNC
                 if (!CanControl || !IsActive || !screen.IsKeyboardFocused) return;
                 int x = lastX, y = lastY;
                 Locate(e);
-                if (x != lastX || y != lastY) session.Pointer(lastX, lastY, buttons);
+                if (x != lastX || y != lastY) session.Pointer(lastX, lastY, buttons, true);
             };
             screen.PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs e)
             {
@@ -74,22 +81,61 @@ namespace MacVNC
             LabelText("Remote", d.Address);
             watch.IsChecked = d.ReadOnly;
             actualPixels = false;
+            presented = 0;
+            lastBytes = session == null ? 0 : session.ReceivedBytes;
+            statsClock.Restart();
+            if (session != null) statsTimer.Start();
             Page("Viewer");
             StretchScreen();
             screen.Focus();
         }
 
+        void UpdateStats()
+        {
+            if (session == null || bitmap == null) return;
+            double seconds = Math.Max(0.001, statsClock.Elapsed.TotalSeconds);
+            long received = session.ReceivedBytes;
+            double speed = (received - lastBytes) / seconds / 1048576;
+            string rate = speed < 1 ? (speed * 1024).ToString("0") + " KiB/s" : speed.ToString("0.0") + " MiB/s";
+            string format = session.Mode == DisplayMode.Smooth ? "流畅" :
+                session.Mode == DisplayMode.Compatible ? "兼容" : "均衡";
+            string size = bitmap.PixelWidth + " × " + bitmap.PixelHeight;
+            string stats = size + "  ·  " + (presented / seconds).ToString("0") + " FPS  ·  " + rate;
+            LabelText("Resolution", stats);
+            Get<TextBlock>("Resolution").ToolTip = format + "  ·  " + session.LastEncoding + "  ·  " + stats +
+                "\nFPS 为每秒提交给界面的画面更新次数。静止时可降至 0。";
+            lastBytes = received;
+            presented = 0;
+            statsClock.Restart();
+        }
+
         public void DisplayFrame(Framebuffer f)
         {
-            if (bitmap == null || bitmap.PixelWidth != f.Width || bitmap.PixelHeight != f.Height)
+            if (!TryDisplayFrame(f)) throw new InvalidOperationException("Bitmap busy");
+        }
+
+        bool TryDisplayFrame(Framebuffer f)
+        {
+            var format = f.Bpp == 2 ? PixelFormats.Bgr565 : PixelFormats.Bgr32;
+            if (bitmap == null || bitmap.PixelWidth != f.Width || bitmap.PixelHeight != f.Height || bitmap.Format != format)
             {
-                bitmap = new WriteableBitmap(f.Width, f.Height, 96, 96, PixelFormats.Bgr32, null);
+                bitmap = new WriteableBitmap(f.Width, f.Height, 96, 96, format, null);
                 screen.Source = bitmap;
                 LabelText("Resolution", f.Width + " × " + f.Height);
                 StretchScreen();
             }
-            var dirty = new Int32Rect(f.Left, f.Top, f.Right - f.Left, f.Bottom - f.Top);
-            bitmap.WritePixels(dirty, f.Pixels, f.Width * 4, f.Left, f.Top);
+            if (!bitmap.TryLock(new Duration(TimeSpan.Zero))) return false;
+            try
+            {
+                for (int i = 0; i < f.Changes.Count; ++i)
+                {
+                    var region = f.Changes[i];
+                    bitmap.WritePixels(region, f.Pixels, f.Width * f.Bpp, region.X, region.Y);
+                }
+                presented++;
+                return true;
+            }
+            finally { bitmap.Unlock(); }
         }
 
         void StretchScreen()
@@ -126,6 +172,9 @@ namespace MacVNC
 
         void StopViewer()
         {
+            statsTimer.Stop();
+            statsClock.Reset();
+            Get<TextBlock>("Resolution").ToolTip = null;
             ReleaseInput();
             if (fullscreen) Fullscreen();
             screen.Source = null;

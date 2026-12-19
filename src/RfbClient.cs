@@ -1,27 +1,32 @@
 using System;
-using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
 namespace MacVNC
 {
+    internal enum DisplayMode { Balanced, Smooth, Compatible }
+
     // One reader/decoder, one ordered writer. No network operations on the UI thread.
     internal sealed class RfbClient : IDisposable
     {
         readonly object sync = new object();
-        readonly BlockingCollection<byte[]> output = new BlockingCollection<byte[]>(512);
+        readonly Outbox output = new Outbox();
+        public readonly FrameMailbox Frames = new FrameMailbox();
+        public readonly DisplayMode Mode;
+        public long ReceivedBytes { get { return input == null ? 0L : input.BytesRead; } }
+        public volatile string LastEncoding = "";
+        public RfbClient(DisplayMode mode = DisplayMode.Balanced) { Mode = mode; }
         volatile bool closed;
         TcpClient client;
         NetworkStream network;
         Wire input;
         Framebuffer frame;
         string sendFailure;
-        public event Action<Framebuffer> Updated;
+        public event Action Updated;
         public event Action<string> Progress;
         public event Action<string> Ended;
 
@@ -41,7 +46,7 @@ namespace MacVNC
             {
                 Connect(device);
                 network = client.GetStream();
-                input = new Wire(new BufferedStream(network, 65536));
+                input = new Wire(network, 65536);
                 if (Progress != null) Progress(login is MacLogin ? "正在验证 Mac 账户…" : "正在验证 VNC 密码…");
                 Handshake(login);
                 if (Progress != null) Progress("正在接收桌面…");
@@ -53,13 +58,12 @@ namespace MacVNC
                     switch (input.Byte())
                     {
                         case 0:
-                            bool resize = Update();
-                            if (frame.Right > 0)
+                            Update();
+                            if (frame.Changes.Count > 0)
                             {
                                 if (!received) { client.ReceiveTimeout = 0; received = true; }
-                                if (Updated != null) Updated(frame);
+                                if (Updated != null && Frames.Publish(frame)) Updated();
                             }
-                            Request(!resize);
                             break;
                         case 2: break; // Bell
                         case 3: input.Take(3); input.SkipText(); break; // Never sync the local clipboard.
@@ -84,6 +88,7 @@ namespace MacVNC
             finally
             {
                 login.Dispose();
+                if (frame != null) frame.Dispose();
                 Dispose();
                 if (Ended != null) Ended(sendFailure ?? reason);
             }
@@ -162,19 +167,25 @@ namespace MacVNC
                 : mac ? "Mac 账户验证失败，请核对用户名、登录密码和屏幕共享的允许访问列表。"
                       : "验证失败，请检查 VNC 专用密码。");
             Write(new byte[] { 1 }); // Shared session
-            frame = new Framebuffer(input.U16(), input.U16());
+            frame = new Framebuffer(input.U16(), input.U16(), Mode == DisplayMode.Smooth ? 2 : 4);
             input.Take(16);
             input.SkipText();
-            // Little-endian true colour, 32 bpp with 24 significant bits, WPF Bgr32.
-            Write(new byte[] { 0,0,0,0, 32,24,0,1, 0,255,0,255,0,255, 16,8,0, 0,0,0 });
-            Write(new byte[] { 2,0,0,4, 0,0,0,1, 0,0,0,5, 0,0,0,0, 255,255,255,33 });
+            // Both little-endian formats map directly to WPF, including CopyRect and Hextile.
+            Write(frame.Bpp == 2
+                ? new byte[] { 0,0,0,0, 16,16,0,1, 0,31,0,63,0,31, 11,5,0, 0,0,0 }
+                : new byte[] { 0,0,0,0, 32,24,0,1, 0,255,0,255,0,255, 16,8,0, 0,0,0 });
+            Write(Mode == DisplayMode.Compatible
+                ? new byte[] { 2,0,0,4, 0,0,0,1, 0,0,0,5, 0,0,0,0, 255,255,255,33 }
+                : new byte[] { 2,0,0,6, 0,0,0,1, 0,0,0,6, 0,0,0,16, 0,0,0,5, 0,0,0,0, 255,255,255,33 });
         }
 
-        bool Update()
+        void Update()
         {
             input.Byte();
             int count = input.U16();
+            Frames.BeforeDecode(frame);
             frame.ResetDirty();
+            bool requested = false;
             for (int i = 0; i < count; i++)
             {
                 int x = input.U16(), y = input.U16(), w = input.U16(), h = input.U16(), encoding = input.I32();
@@ -182,11 +193,22 @@ namespace MacVNC
                 {
                     if (i != count - 1) throw new InvalidDataException("远端尺寸更新顺序无效。");
                     frame.Resize(w, h);
-                    return true;
+                    Request(false);
+                    return;
+                }
+                if (Mode == DisplayMode.Compatible && (encoding == 6 || encoding == 16))
+                    throw new InvalidDataException("远端使用了未协商的编码。");
+                // Pipeline one incremental request with this update's payload/decoding.
+                if (!requested && Mode != DisplayMode.Compatible)
+                {
+                    Request(true);
+                    requested = true;
                 }
                 frame.Decode(input, encoding, x, y, w, h);
+                LastEncoding = encoding == 6 ? "Zlib" : encoding == 16 ? "ZRLE" :
+                    encoding == 5 ? "Hextile" : encoding == 1 ? "CopyRect" : "Raw";
             }
-            return false;
+            if (!requested) Request(true);
         }
 
         void Request(bool incremental)
@@ -196,9 +218,9 @@ namespace MacVNC
                 (byte)(w >> 8), (byte)w, (byte)(h >> 8), (byte)h });
         }
 
-        public void Pointer(int x, int y, byte mask)
+        public void Pointer(int x, int y, byte mask, bool motion = false)
         {
-            Enqueue(new byte[] { 5, mask, (byte)(x >> 8), (byte)x, (byte)(y >> 8), (byte)y });
+            Enqueue(new byte[] { 5, mask, (byte)(x >> 8), (byte)x, (byte)(y >> 8), (byte)y }, motion);
         }
 
         public void Key(uint symbol, bool down)
@@ -207,25 +229,20 @@ namespace MacVNC
                 (byte)(symbol >> 16), (byte)(symbol >> 8), (byte)symbol });
         }
 
-        void Enqueue(byte[] data)
+        void Enqueue(byte[] data, bool motion = false)
         {
-            lock (sync)
-            {
-                if (closed || output.TryAdd(data)) return;
-                sendFailure = "网络响应过慢，已停止会话。";
-                Dispose();
-            }
+            if (closed || output.Push(data, motion)) return;
+            sendFailure = "网络响应过慢，已停止会话。";
+            Dispose();
         }
 
         void WriteLoop()
         {
             try
             {
-                foreach (byte[] data in output.GetConsumingEnumerable())
-                {
-                    if (closed) return;
-                    Write(data);
-                }
+                byte[] batch = new byte[4096];
+                int n;
+                while ((n = output.Take(batch)) != 0) network.Write(batch, 0, n);
             }
             catch (Exception) { Dispose(); }
         }
@@ -236,7 +253,7 @@ namespace MacVNC
             {
                 if (closed) return;
                 closed = true;
-                output.CompleteAdding();
+                output.Close();
                 if (client != null) client.Close();
             }
         }

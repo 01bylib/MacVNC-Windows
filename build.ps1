@@ -1,4 +1,4 @@
-param([switch]$Test, [switch]$TestOnly)
+param([switch]$Test, [switch]$TestOnly, [switch]$Benchmark)
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -14,10 +14,18 @@ try {
         '/resource:src\Shell.xaml,Shell.xaml','/resource:assets\Night.png,Night.png',
         '/resource:assets\MacVNC.ico,MacVNC.ico','/win32icon:assets\MacVNC.ico',
         '/win32manifest:src\app.manifest')
+    if ($Benchmark) {
+        $env:MACVNC_TEST_NODE = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        & $csc @common '/target:exe' '/main:MacVNC.Benchmark' '/out:build\Benchmark.exe' 'src\*.cs' 'tests\Benchmark.cs'
+        if ($LASTEXITCODE) { throw 'Benchmark compile failed' }
+        & '.\build\Benchmark.exe'
+        if ($LASTEXITCODE) { throw 'Benchmark failed' }
+        return
+    }
     if (!$TestOnly) {
-        & $csc @common '/target:winexe' '/out:dist\MacVNC-0.2.exe' 'src\*.cs'
+        & $csc @common '/target:winexe' '/out:dist\MacVNC-0.3.exe' 'src\*.cs'
         if ($LASTEXITCODE) { throw 'Compile failed' }
-        Write-Host 'Built dist\MacVNC-0.2.exe'
+        Write-Host 'Built dist\MacVNC-0.3.exe'
     }
     if ($Test -or $TestOnly) {
         $env:MACVNC_TEST_NODE = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source

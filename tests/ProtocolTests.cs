@@ -76,6 +76,7 @@ namespace MacVNC
             Exchange("003.007","noauth");
             Exchange("003.003","cancel");
             TestWriter();
+            DeliveryTests();
         }
 
         static void Send(Stream stream, params byte[] bytes) { stream.Write(bytes,0,bytes.Length); }
@@ -109,12 +110,25 @@ namespace MacVNC
             Send(stream,new byte[16]);
             Send(stream,0,0,0,3,77,97,99);
             var fmt = wire.Take(20);
-            Check(fmt[0] == 0 && fmt[4] == 32 && fmt[6] == 0 && fmt[7] == 1 && fmt[14] == 16,
+            if (mode == "smooth")
+                Check(fmt[4] == 16 && fmt[5] == 16 && fmt[6] == 0 && fmt[9] == 31 && fmt[11] == 63 &&
+                    fmt[13] == 31 && fmt[14] == 11 && fmt[15] == 5, "RGB565 negotiated");
+            else Check(fmt[0] == 0 && fmt[4] == 32 && fmt[6] == 0 && fmt[7] == 1 && fmt[14] == 16,
                 "Requested BGR32");
-            var enc = wire.Take(20);
-            Check(enc[0] == 2 && enc[3] == 4 && enc[19] == 33, "Encoding list and DesktopSize");
+            var enc = wire.Take(mode == "compatible" ? 20 : 28);
+            if (mode == "compatible")
+                Check(enc[3] == 4 && enc[11] == 5 && enc[19] == 33, "Legacy encoding list");
+            else Check(enc[0] == 2 && enc[3] == 6 && enc[11] == 6 && enc[15] == 16 && enc[27] == 33,
+                "Zlib, ZRLE and DesktopSize advertised");
             Expect(wire,new byte[]{3,0,0,0,0,0,0,3,0,2}, "Initial frame request");
             Send(stream, 2, 3,0,0,0,0,0,0,2,65,66); // Bell and unsolicited clipboard
+            if (mode == "smooth")
+            {
+                Send(stream, 0,0,0,1, 0,0,0,0,0,3,0,2, 0,0,0,6);
+                Expect(wire,new byte[]{3,1,0,0,0,0,0,3,0,2}, "Next request received before pixel payload");
+                Send(stream, Packet("eJxi+PGAXZ6BgeH/////AQAAAP//"));
+                return;
+            }
             Send(stream, 0,0,0,1, 0,0,0,0,0,3,0,2, 0,0,0,0);
             Send(stream, 1,2,3,0, 4,5,6,0, 7,8,9,0, 10,11,12,0, 13,14,15,0, 16,17,18,0);
         }
@@ -224,9 +238,9 @@ namespace MacVNC
                         var stream = peer.GetStream();
                         var wire = new Wire(stream);
                         Hello(stream,wire,"003.008","ok");
+                        Expect(wire,new byte[]{3,1,0,0,0,0,0,3,0,2}, "Prefetch before display callback");
                         Expect(wire,new byte[]{4,1,0,0,0,0,255,235, 5,1,0,1,0,1, 5,0,0,1,0,1, 4,0,0,0,0,0,255,235},
                             "Ordered mouse and keyboard packets");
-                        Expect(wire,new byte[]{3,1,0,0,0,0,0,3,0,2}, "Continue refreshing after input");
                     }
                 }
             }

@@ -322,6 +322,63 @@
           </StackPanel>
           <Grid Margin="0,18,0,0">
             <CheckBox x:Name="Remember" HorizontalAlignment="Left" Content="保存设备地址" ToolTip="连接成功后保存地址和端口，不保存密码"/>
+            <ComboBox x:Name="Quality" SelectedIndex="0" Width="106" HorizontalAlignment="Center" Margin="20,0,0,0"
+                      AutomationProperties.Name="画面模式" ToolTip="连接前选择画面模式。网络较慢时可选流畅，颜色或画面异常时可选兼容。">
+              <ComboBox.Template>
+                <ControlTemplate TargetType="ComboBox">
+                  <Grid>
+                    <ToggleButton Focusable="False" Cursor="Hand" ClickMode="Press"
+                                  IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                      <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                          <Border x:Name="SelectorBackground" CornerRadius="6" Background="#1B2734" Padding="9,5">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="SelectorBackground" Property="Background" Value="#293848"/></Trigger>
+                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="SelectorBackground" Property="Background" Value="#20403F"/></Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </ToggleButton.Template>
+                      <StackPanel Orientation="Horizontal">
+                        <Path Stroke="{StaticResource Mint}" Data="M2,6 H7 M12,6 H18 M2,14 H11 M16,14 H18 M7,6 A2.5,2.5 0 1 1 12,6 A2.5,2.5 0 1 1 7,6 M11,14 A2.5,2.5 0 1 1 16,14 A2.5,2.5 0 1 1 11,14"/>
+                        <TextBlock Text="{TemplateBinding SelectionBoxItem}" Foreground="#DBE6F6" VerticalAlignment="Center" Margin="8,0"/>
+                        <Path Stroke="#97A6BC" Data="M5,8 L10,13 L15,8"/>
+                      </StackPanel>
+                    </ToggleButton>
+                    <Popup Name="PART_Popup" Placement="Top" HorizontalOffset="-60" VerticalOffset="-5"
+                           AllowsTransparency="True" IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False">
+                      <Border Background="#192331" BorderBrush="#394C60" BorderThickness="1" CornerRadius="10" Padding="5">
+                        <ItemsPresenter/>
+                      </Border>
+                    </Popup>
+                  </Grid>
+                </ControlTemplate>
+              </ComboBox.Template>
+              <ComboBox.ItemContainerStyle>
+                <Style TargetType="ComboBoxItem">
+                  <Setter Property="Template">
+                    <Setter.Value>
+                      <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Choice" CornerRadius="7" Background="Transparent" Padding="14,9" Width="245">
+                          <StackPanel>
+                            <TextBlock x:Name="ChoiceTitle" Text="{TemplateBinding Content}" FontWeight="SemiBold" Foreground="White"/>
+                            <TextBlock Text="{TemplateBinding Tag}" FontSize="12" Foreground="#B9C8DB" Margin="0,3,0,0"/>
+                          </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property="IsSelected" Value="True"><Setter TargetName="ChoiceTitle" Property="Foreground" Value="{StaticResource Mint}"/></Trigger>
+                          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Choice" Property="Background" Value="#27374A"/></Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Setter.Value>
+                  </Setter>
+                </Style>
+              </ComboBox.ItemContainerStyle>
+              <ComboBoxItem Content="均衡" Tag="保留全彩，优先使用无损压缩"/>
+              <ComboBoxItem Content="流畅" Tag="16 位色，降低传输量，适合较慢网络"/>
+              <ComboBoxItem Content="兼容" Tag="沿用旧版编码，画面异常时使用"/>
+            </ComboBox>
             <CheckBox x:Name="ReadOnly" HorizontalAlignment="Right" Style="{StaticResource Toggle}" Content="仅查看" ToolTip="不向 Mac 发送键盘和鼠标操作"/>
           </Grid>
           <Grid Height="35">
@@ -409,7 +466,7 @@
           <Ellipse Width="8" Height="8" Fill="{StaticResource Mint}" HorizontalAlignment="Left"/>
           <StackPanel Margin="18,0,0,0" VerticalAlignment="Center">
             <TextBlock x:Name="Remote" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-            <TextBlock x:Name="Resolution" FontSize="12" Margin="0,2,0,0" Foreground="{StaticResource Muted}"/>
+            <TextBlock x:Name="Resolution" FontSize="12" Margin="0,2,0,0" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
           </StackPanel>
         </Grid>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

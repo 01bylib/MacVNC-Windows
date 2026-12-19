@@ -64,7 +64,7 @@ OK Negotiation 003.889
 OK VNC authentication fixture
 OK Share existing session
 OK Requested BGR32
-OK Encoding list and DesktopSize
+OK Zlib, ZRLE and DesktopSize advertised
 OK Initial frame request
 OK WPF first frame
 OK View-only retained
@@ -96,8 +96,57 @@ OK Selected password type
 OK VNC authentication fixture
 OK Share existing session
 OK Requested BGR32
-OK Encoding list and DesktopSize
+OK Zlib, ZRLE and DesktopSize advertised
 OK Initial frame request
+OK Prefetch before display callback
 OK Ordered mouse and keyboard packets
-OK Continue refreshing after input
-PASS 102 checks
+OK Zlib dictionary reused across resize
+OK Large compressed rectangle
+OK Large compressed continuation
+OK ZRLE solid
+OK Independent raw zlib stream
+OK ZRLE compact pixels
+OK ZRLE packed palette with row padding
+OK ZRLE extended run
+OK ZRLE palette runs
+OK ZRLE right edge
+OK Resume zlib between ZRLE rectangles
+OK ZRLE 16-bit pixels
+OK 16-bit Hextile
+OK 16-bit CopyRect
+OK ZRLE oversized run
+OK ZRLE bad index
+OK Extra inflated data
+OK Bound compressed bytes
+OK Mixed Hextile spans at 16 bpp
+OK Mixed Hextile spans at 32 bpp
+OK Only one initial UI notification
+OK Merge while UI is busy
+OK Busy renderer retains work
+OK Sparse corners and snapshot isolation
+OK Next notification after presentation
+OK Resize replaces queued dimensions
+OK Bounded dirty list
+OK Motion coalescing preserves drag and scroll
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Share existing session
+OK RGB565 negotiated
+OK Zlib, ZRLE and DesktopSize advertised
+OK Initial frame request
+OK Next request received before pixel payload
+OK WPF mode smooth
+OK Odd-width RGB565 frame
+OK RGB565 partial update
+OK Live throughput counter
+OK UI catches up after 60 updates without losing changed or unchanged pixels
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Share existing session
+OK Requested BGR32
+OK Legacy encoding list
+OK Initial frame request
+OK WPF mode compatible
+PASS 151 checks

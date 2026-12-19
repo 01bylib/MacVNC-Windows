@@ -34,6 +34,9 @@
     <Compile Include="src\AppleKeyAgreement.cs"/>
     <Compile Include="src\Login.cs"/>
     <Compile Include="src\Framebuffer.cs"/>
+    <Compile Include="src\Compression.cs"/>
+    <Compile Include="src\FrameDelivery.cs"/>
+    <Compile Include="src\Outbox.cs"/>
     <Compile Include="src\RfbClient.cs"/>
     <Compile Include="src\Shell.cs"/>
     <Compile Include="src\Viewer.cs"/>

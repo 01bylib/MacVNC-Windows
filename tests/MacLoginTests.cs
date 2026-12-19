@@ -111,7 +111,9 @@ namespace MacVNC
                                 Send(stream,0,2,0,1);
                                 Send(stream,new byte[16]);
                                 Send(stream,0,0,0,3,77,97,99);
-                                wire.Take(40);
+                                wire.Take(20);
+                                wire.Take(2);
+                                wire.Take(wire.U16() * 4);
                                 Expect(wire,new byte[]{3,0,0,0,0,0,0,2,0,1}, "First request after Mac login");
                                 Send(stream,0,0,0,1, 0,0,0,0,0,2,0,1, 0,0,0,0, 42,31,20,0, 11,12,13,0);
                                 PumpUntil(() => shell.Get<Image>("Screen").Source != null);

@@ -6,12 +6,34 @@ namespace MacVNC
     internal sealed class Wire
     {
         readonly Stream stream;
-        public Wire(Stream stream) { this.stream = stream; }
+        readonly byte[] buffer;
+        int pos, end;
+        public long BytesRead { get; private set; }
+        public bool HasBufferedData { get { return pos < end; } }
+        public Wire(Stream stream, int bufferSize = 0)
+        {
+            this.stream = stream;
+            if (bufferSize > 0) buffer = new byte[bufferSize];
+        }
+
+        void Refill()
+        {
+            end = stream.Read(buffer, 0, buffer.Length);
+            if (end <= 0) throw new EndOfStreamException();
+            pos = 0;
+            BytesRead += end;
+        }
 
         public int Byte()
         {
+            if (buffer != null)
+            {
+                if (pos == end) Refill();
+                return buffer[pos++];
+            }
             int b = stream.ReadByte();
             if (b < 0) throw new EndOfStreamException();
+            BytesRead++;
             return b;
         }
         public int U16() { return (Byte() << 8) | Byte(); }
@@ -21,8 +43,20 @@ namespace MacVNC
         {
             while (length > 0)
             {
-                int n = stream.Read(dst, pos, length);
-                if (n <= 0) throw new EndOfStreamException();
+                int n;
+                if (this.pos < end || (buffer != null && length < buffer.Length))
+                {
+                    if (this.pos == end) Refill();
+                    n = Math.Min(length, end - this.pos);
+                    Buffer.BlockCopy(buffer, this.pos, dst, pos, n);
+                    this.pos += n;
+                }
+                else
+                {
+                    n = stream.Read(dst, pos, length);
+                    if (n <= 0) throw new EndOfStreamException();
+                    BytesRead += n;
+                }
                 pos += n;
                 length -= n;
             }
@@ -49,14 +83,20 @@ namespace MacVNC
         }
     }
 
-    // The decoder owns the buffer. The UI copies the dirty region synchronously before the next update.
-    internal sealed class Framebuffer
+    // The network reader owns the canonical framebuffer. CopyRect always sees every prior update.
+    internal sealed partial class Framebuffer : IDisposable
     {
         public int Width, Height;
-        public int Left, Top, Right, Bottom;
+        public readonly int Bpp;
+        public readonly DirtyRegions Changes = new DirtyRegions();
         public byte[] Pixels;
 
-        public Framebuffer(int w, int h) { Resize(w, h); }
+        public Framebuffer(int w, int h, int bytesPerPixel = 4)
+        {
+            if (bytesPerPixel != 2 && bytesPerPixel != 4) throw new ArgumentOutOfRangeException("bytesPerPixel");
+            Bpp = bytesPerPixel;
+            Resize(w, h);
+        }
 
         public void Resize(int w, int h)
         {
@@ -64,15 +104,14 @@ namespace MacVNC
                 throw new InvalidDataException("远端分辨率超出限制，请降低 Mac 的显示分辨率。");
             Width = w;
             Height = h;
-            Pixels = new byte[w * h * 4];
-            Left = Top = 0;
-            Right = w;
-            Bottom = h;
+            Pixels = new byte[w * h * Bpp];
+            Changes.Clear();
+            Changes.Add(0, 0, w, h);
         }
 
         public void ResetDirty()
         {
-            Left = Width; Top = Height; Right = Bottom = 0;
+            Changes.Clear();
         }
 
         void Bounds(int x, int y, int w, int h)
@@ -94,58 +133,82 @@ namespace MacVNC
                     for (int i = 0; i < h; i++)
                     {
                         int row = sy < y ? h - 1 - i : i;
-                        Buffer.BlockCopy(Pixels, Offset(sx, sy + row), Pixels, Offset(x, y + row), w * 4);
+                        Buffer.BlockCopy(Pixels, Offset(sx, sy + row), Pixels, Offset(x, y + row), w * Bpp);
                     }
                     break;
                 case 5: Hextile(wire, x, y, w, h); break;
+                case 6: Compressed(wire, x, y, w, h, false); break;
+                case 16: Compressed(wire, x, y, w, h, true); break;
                 default: throw new InvalidDataException("不支持远端使用的图像编码 " + encoding + "。");
             }
-            Left = Math.Min(Left, x); Top = Math.Min(Top, y);
-            Right = Math.Max(Right, x + w); Bottom = Math.Max(Bottom, y + h);
+            Changes.Add(x, y, w, h);
         }
 
-        int Offset(int x, int y) { return (y * Width + x) * 4; }
+        int Offset(int x, int y) { return (y * Width + x) * Bpp; }
 
         void Raw(Wire wire, int x, int y, int w, int h)
         {
-            if (w == Width) wire.Read(Pixels, Offset(0, y), w * h * 4);
-            else for (int r = y; r < y + h; r++) wire.Read(Pixels, Offset(x, r), w * 4);
+            if (w == Width) wire.Read(Pixels, Offset(0, y), w * h * Bpp);
+            else for (int r = y; r < y + h; r++) wire.Read(Pixels, Offset(x, r), w * Bpp);
         }
 
         void Fill(int x, int y, int w, int h, byte[] color)
         {
             int start = Offset(x, y);
-            for (int i = start; i < start + w * 4; i += 4)
+            int bytes = w * Bpp;
+            for (int i = start; i < start + bytes; i += Bpp)
             {
-                Pixels[i] = color[0]; Pixels[i+1] = color[1]; Pixels[i+2] = color[2]; Pixels[i+3] = color[3];
+                Pixels[i] = color[0]; Pixels[i+1] = color[1];
+                if (Bpp == 4) { Pixels[i+2] = color[2]; Pixels[i+3] = color[3]; }
             }
+            if (h > 1) RepeatRows(x, y, w, h);
+        }
+
+        void RepeatRows(int x, int y, int w, int h)
+        {
+            int start = Offset(x, y), stride = Width * Bpp, bytes = w * Bpp;
             for (int row = 1; row < h; row++)
-                Buffer.BlockCopy(Pixels, start, Pixels, start + row * Width * 4, w * 4);
+                Buffer.BlockCopy(Pixels, start, Pixels, start + row * stride, bytes);
         }
 
         void Hextile(Wire wire, int x, int y, int w, int h)
         {
             byte[] bg = new byte[4], fg = new byte[4];
             for (int ty = y; ty < y + h; ty += 16)
-            for (int tx = x; tx < x + w; tx += 16)
             {
-                int tw = Math.Min(16, x + w - tx), th = Math.Min(16, y + h - ty);
-                int flags = wire.Byte();
-                if ((flags & 1) != 0) { Raw(wire, tx, ty, tw, th); continue; }
-                if ((flags & 2) != 0) wire.Read(bg, 0, 4);
-                Fill(tx, ty, tw, th, bg);
-                if ((flags & 4) != 0) wire.Read(fg, 0, 4);
-                if ((flags & 8) == 0) continue;
-                int count = wire.Byte();
-                for (int i = 0; i < count; i++)
+                int th = Math.Min(16, y + h - ty), span = x;
+                for (int tx = x; tx < x + w; tx += 16)
                 {
-                    if ((flags & 16) != 0) wire.Read(fg, 0, 4);
-                    int pos = wire.Byte(), size = wire.Byte();
-                    int dx = pos >> 4, dy = pos & 15, dw = (size >> 4) + 1, dh = (size & 15) + 1;
-                    if (dx + dw > tw || dy + dh > th)
-                        throw new InvalidDataException("远端图块尺寸无效。");
-                    Fill(tx + dx, ty + dy, dw, dh, fg);
+                    int tw = Math.Min(16, x + w - tx);
+                    int flags = wire.Byte();
+                    if ((flags & 1) == 0)
+                    {
+                        if ((flags & 2) != 0) wire.Read(bg, 0, Bpp);
+                        if ((flags & 4) != 0) wire.Read(fg, 0, Bpp);
+                        // Adjacent solid tiles may have different colors. Build their first
+                        // scanline together and copy it down once per span, not per tile.
+                        if ((flags & 8) == 0)
+                        {
+                            Fill(tx, ty, tw, 1, bg);
+                            continue;
+                        }
+                    }
+                    if (span < tx) RepeatRows(span, ty, tx - span, th);
+                    span = tx + tw;
+                    if ((flags & 1) != 0) { Raw(wire, tx, ty, tw, th); continue; }
+                    Fill(tx, ty, tw, th, bg);
+                    int count = wire.Byte();
+                    for (int i = 0; i < count; i++)
+                    {
+                        if ((flags & 16) != 0) wire.Read(fg, 0, Bpp);
+                        int pos = wire.Byte(), size = wire.Byte();
+                        int dx = pos >> 4, dy = pos & 15, dw = (size >> 4) + 1, dh = (size & 15) + 1;
+                        if (dx + dw > tw || dy + dh > th)
+                            throw new InvalidDataException("远端图块尺寸无效。");
+                        Fill(tx + dx, ty + dy, dw, dh, fg);
+                    }
                 }
+                if (span < x + w) RepeatRows(span, ty, x + w - span, th);
             }
         }
     }
