@@ -32,12 +32,15 @@ namespace MacVNC
 
         // Exercise TCP -> Hextile -> mailbox -> production pacer -> WPF bitmap.
         // Every tile changes with each input. This does not measure monitor scanout.
-        static void Cadence(Shell window, int sourceRate, bool jitter = false, bool drag = false)
+        static void Cadence(Shell window, int sourceRate, bool jitter = false, bool drag = false,
+            int target = 60, bool variable = false)
         {
             const int width = 1920, height = 1080;
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var times = new List<long>();
+            var output = new List<long>();
+            int reused = 0;
             int previous = 0, duplicates = 0, mixed = 0;
             int bpp = drag ? 2 : 4;
             var parts = drag ? new [] { HextileBand(1280,0,160,bpp), HextileBand(1280,160,480,bpp),
@@ -56,7 +59,12 @@ namespace MacVNC
                     previous = serial;
                     times.Add(Stopwatch.GetTimestamp());
                     return true;
-                })))
+                }, target), target, fresh =>
+                {
+                    window.OutputSlot(fresh);
+                    if (!fresh) reused++;
+                    output.Add(Stopwatch.GetTimestamp());
+                }))
                 {
                     client.Updated += pacer.Notify;
                     foreach (char c in "testonly") password.AppendChar(c);
@@ -74,7 +82,7 @@ namespace MacVNC
                         if (drag) client.SetDragging(true);
                         var loop = new DispatcherFrame();
                         Exception error = null;
-                        int frames = sourceRate * 4;
+                        int frames = variable ? 90 : sourceRate * 4;
                         var server = new Thread(() =>
                         {
                             try
@@ -95,6 +103,14 @@ namespace MacVNC
                                         // Repeat delays of 0,5,2,7,4,1,6,3 ms without changing the mean source rate.
                                         long delay = jitter ? ((i-1)*5 % 8) * Stopwatch.Frequency / 1000 : 0;
                                         long due = start + i * Stopwatch.Frequency / sourceRate + delay;
+                                        if (variable)
+                                        {
+                                            // Alternate a second at 30 Hz and a second at 15 Hz, twice.
+                                            int n = (i-1) % 45 + 1;
+                                            long offset = n <= 30 ? n * Stopwatch.Frequency / 30 :
+                                                Stopwatch.Frequency + (n-30) * Stopwatch.Frequency / 15;
+                                            due = start + ((i-1) / 45) * 2 * Stopwatch.Frequency + offset + delay;
+                                        }
                                         for (int part = 0; part < parts.Length; part++)
                                         {
                                             WaitForTick(timer, due + part * 2 * Stopwatch.Frequency / 1000);
@@ -125,10 +141,23 @@ namespace MacVNC
                             gaps[i-first] = (times[i+1] - times[i]) * 1000.0 / Stopwatch.Frequency;
                         double rate = (last-first) * (double)Stopwatch.Frequency / (times[last] - times[first]);
                         double median = Median(gaps);
+                        if (output.Count != reused + times.Count || reused == 0)
+                            throw new Exception("Held slots reported as new pictures or no idle output");
+                        int begin = output.FindIndex(t => t - output[0] >= Stopwatch.Frequency / 2);
+                        int end = output.Count - 1;
+                        var intervals = new double[end-begin];
+                        for (int i = begin; i < end; i++)
+                            intervals[i-begin] = (output[i+1] - output[i]) * 1000.0 / Stopwatch.Frequency;
+                        double hz = (end-begin) * (double)Stopwatch.Frequency / (output[end]-output[begin]);
+                        double typical = Median(intervals);
+                        Console.WriteLine("Output {0} Hz target: {1:F2} Hz, median {2:F2} ms, p95 {3:F2} ms, max {4:F2} ms, " +
+                            "{5} slots including {6} holds (300 ms idle tail)",
+                            target, hz, typical, intervals[(int)Math.Ceiling(intervals.Length * .95)-1],
+                            intervals[intervals.Length-1], output.Count, reused);
                         if (jitter) Console.Write("0-7 ms jitter, ");
                         Console.WriteLine("1080p Hextile target input {0}/s: decoded {1}, submitted {2}, " +
                             "{3:F2} FPS, median {4:F2} ms, p95 {5:F2} ms, max {6:F2} ms, duplicates {7}",
-                            sourceRate, client.DecodedUpdates, times.Count, rate, median,
+                            variable ? "15-30" : sourceRate.ToString(), client.DecodedUpdates, times.Count, rate, median,
                             gaps[(int)Math.Ceiling(gaps.Length * .95) - 1], gaps[gaps.Length-1], duplicates);
                     }
                 }

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Windows;
 
@@ -235,22 +236,42 @@ namespace MacVNC
         }
     }
 
-    // Borrow the decoder's completed frame until the next update starts. Only a busy UI
-    // needs a snapshot. One queued dispatcher operation covers any number of updates.
+    // Keep at most two complete pictures using the existing snapshot buffer.
+    // The decoder owns the latest pixels. If an older picture is skipped, all
+    // of its dirty regions must still be applied to the next visible picture.
     internal sealed class FrameMailbox
     {
         readonly object gate = new object();
-        Framebuffer ready, snapshot;
+        Framebuffer ready, snapshot, previous;
+        long readyAt, previousAt;
+        bool overloaded;
+
         public bool Publish(Framebuffer source)
         {
             lock (gate)
             {
                 bool schedule = ready == null;
                 if (ready != null && ready != source && Matches(ready, source))
-                    source.Changes.Include(ready.Changes);
+                {
+                    previous = ready;
+                    previousAt = readyAt;
+                }
+                else
+                {
+                    previous = null;
+                    overloaded = false;
+                }
                 ready = source;
+                readyAt = Stopwatch.GetTimestamp();
                 return schedule;
             }
+        }
+
+        void MergePrevious()
+        {
+            if (previous == null) return;
+            ready.Changes.Include(previous.Changes);
+            previous = null;
         }
 
         static bool Matches(Framebuffer a, Framebuffer b)
@@ -264,6 +285,11 @@ namespace MacVNC
             lock (gate)
             {
                 if (ready != source) return;
+                if (previous != null)
+                {
+                    overloaded = true;
+                    MergePrevious();
+                }
                 if (!Matches(snapshot, source))
                     snapshot = new Framebuffer(source.Width, source.Height, source.Bpp);
                 snapshot.ResetDirty();
@@ -282,14 +308,25 @@ namespace MacVNC
             }
         }
 
-        public bool TryPresent(Func<Framebuffer, bool> present)
+        public bool TryPresent(Func<Framebuffer, bool> present, int rate = 0)
         {
             if (!Monitor.TryEnter(gate)) return false;
             try
             {
-                if (ready == null) return true;
+                if (ready == null) return false;
+                // Absorb a pair that arrived in a burst. Do not trail the
+                // decoder after a long pause or more than two pending frames.
+                if (previous != null && !overloaded && rate > 0 &&
+                    Stopwatch.GetTimestamp() - previousAt <= Stopwatch.Frequency * 3 / (2 * rate))
+                {
+                    if (!present(previous)) return false;
+                    previous = null;
+                    return true;
+                }
+                MergePrevious();
                 if (!present(ready)) return false;
                 ready = null;
+                overloaded = false;
                 return true;
             }
             finally { Monitor.Exit(gate); }

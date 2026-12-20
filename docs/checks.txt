@@ -6,6 +6,8 @@ OK Render edit
 OK Address book round trip
 OK Render devices
 OK Render viewer
+OK Render viewer-compact
+OK Compact toolbar clears title bar controls
 OK Render native
 OK Reject URLs
 OK Port limit
@@ -72,6 +74,16 @@ OK View-only retained
 OK Only endpoint persisted on success
 OK Incremental request
 OK View-only rejects key events
+OK View-only rejects wheel events
+OK Viewer forwards wheel event before the local scroll viewer
+OK Default wheel up pair 1
+OK Default wheel up pair 2
+OK Default wheel up pair 3
+OK Default wheel up pair 4
+OK Change to six steps per detent while connected
+OK Half detent wheel down pair 1
+OK Half detent wheel down pair 2
+OK Half detent wheel down pair 3
 OK Control mode forwards key events
 OK Re-entering view-only releases held Command
 OK Partial update preserves adjacent pixels
@@ -186,9 +198,30 @@ OK Four split window moves, mixed frames 0, publications 5 including initial ima
 OK Back-to-back partial moves never combine different positions
 OK First deadline rounds up, not down
 OK 60 Hz without cumulative drift over 1000 seconds
-OK Do not burst after a stall
-OK Settle on 60 Hz under 0-7 ms of network jitter
-OK Busy bitmap retries and stale session notification is cancelled
+OK Skip missed deadlines without shifting phase
+OK 30 Hz under 0-7 ms timer jitter
+OK A long render cannot cause two back-to-back outputs
+OK Two early frames occupy successive slots
+OK Empty slot does not count as a new frame
+OK Retain both frames when the bitmap is locked
+OK Skip expired burst frame after a stall
+OK Overload skips stale frames and combines incremental damage
+OK Fixed output holds frames without inflating new frame count or replaying notifications
+OK Minimized session pauses output
+OK Resume fixed output without another network message
+OK Wheel default and signed multi-notch movement
+OK High resolution wheel fractions accumulate
+OK Wheel reversal discards previous direction remainder
+OK Wheel fractions cleared on release
+OK Wheel multiplier 6
+OK Wheel multiplier 8
+OK Wheel multiplier 1
+OK Wheel multiplier 2
+OK Wheel multiplier 4
+OK Fast flick keeps more than ten detents
+OK Bound extreme wheel events
+OK Wheel burst preserves coordinates and held buttons between motion barriers
+OK Largest wheel batch fits writer buffer
 OK Negotiation 003.008
 OK Selected password type
 OK VNC authentication fixture
@@ -205,6 +238,8 @@ OK Returning to view-only restores local cursor
 OK Show actual FPS, target, decoder rate, local cursor and push mode
 OK Push region follows resize without per-frame polling
 OK Request full refresh during push
+OK Show repeated slots separately from fresh frames
+OK Switch to 30 Hz while idle without a pixel update
 OK Hold last image on empty or size-only update
 OK Resume incremental updates when push ends
 OK Pull prefetch restored
@@ -247,4 +282,4 @@ OK WPF BGR233 primary colors
 OK Odd-width BGR233 Zlib frame
 OK Indexed8 partial CopyRect
 OK Clear session metrics on disconnect economy
-PASS 249 checks
+PASS 284 checks

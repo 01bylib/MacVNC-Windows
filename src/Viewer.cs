@@ -48,7 +48,9 @@ namespace MacVNC
         readonly DispatcherTimer statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         readonly Stopwatch statsClock = new Stopwatch();
         long lastBytes, lastUpdates;
-        int presented;
+        int presented, outputSlots;
+        int outputRate = FrameClock.DefaultRate;
+        readonly WheelInput wheel = new WheelInput();
 
         void InitViewer()
         {
@@ -66,6 +68,26 @@ namespace MacVNC
             watch.Click += delegate { ReleaseInput(); UpdateScreenCursor(); screen.Focus(); };
             command.Click += delegate { ReleaseInput(); screen.Focus(); };
             On("Disconnect", () => EndSession(""));
+            On("OutputRate", () =>
+            {
+                outputRate = outputRate == 60 ? 30 : 60;
+                Get<Button>("OutputRate").Content = outputRate + " Hz";
+                if (pacer != null) pacer.SetRate(outputRate);
+                ResetStats();
+                screen.Focus();
+            });
+            On("WheelSpeed", () =>
+            {
+                wheel.Cycle();
+                Get<Button>("WheelSpeed").Content = "滚轮 " + wheel.Speed + "×";
+                screen.Focus();
+            });
+            StateChanged += delegate
+            {
+                if (pacer == null) return;
+                pacer.SetPaused(WindowState == WindowState.Minimized);
+                ResetStats();
+            };
             On("Scale", () => { actualPixels = !actualPixels; StretchScreen(); screen.Focus(); });
             On("Refresh", () => { if (session != null) session.RequestFullRefresh(); screen.Focus(); });
             On("Full", Fullscreen);
@@ -110,13 +132,8 @@ namespace MacVNC
             {
                 if (!CanControl) return;
                 screen.Focus();
-                FlushPendingMove(true);
                 Locate(e);
-                for (int i = 0; i < Math.Min(10, Math.Max(1, Math.Abs(e.Delta) / 120)); i++)
-                {
-                    session.Pointer(lastX, lastY, (byte)(buttons | (e.Delta > 0 ? 8 : 16)));
-                    session.Pointer(lastX, lastY, buttons);
-                }
+                ForwardWheel(e.Delta);
                 e.Handled = true;
             };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e)
@@ -129,16 +146,45 @@ namespace MacVNC
             screen.PreviewKeyUp += HandleKey;
         }
 
+        internal bool ForwardWheel(int delta)
+        {
+            if (!CanControl) return false;
+            int steps = wheel.Add(delta);
+            if (steps != 0)
+            {
+                moveFlushTimer.Stop();
+                FlushPendingMove(true);
+                session.Wheel(lastX, lastY, buttons, steps);
+            }
+            return true;
+        }
+
+        // WPF retains the last complete bitmap. Redraw it at a missed slot
+        // without rereading the decoder or counting another new picture.
+        internal void OutputSlot(bool fresh)
+        {
+            if (bitmap == null || page != "Viewer") return;
+            if (!fresh) screen.InvalidateVisual();
+            outputSlots++;
+        }
+
+        void ResetStats()
+        {
+            presented = outputSlots = 0;
+            lastBytes = session == null ? 0 : session.ReceivedBytes;
+            lastUpdates = session == null ? 0 : session.DecodedUpdates;
+            statsClock.Restart();
+            statsTimer.Stop();
+            if (session != null && WindowState != WindowState.Minimized) statsTimer.Start();
+        }
+
         public void StartViewer(Device d)
         {
             LabelText("Remote", d.Address);
             watch.IsChecked = d.ReadOnly;
             actualPixels = false;
-            presented = 0;
-            lastBytes = session == null ? 0 : session.ReceivedBytes;
-            lastUpdates = session == null ? 0 : session.DecodedUpdates;
-            statsClock.Restart();
-            if (session != null) statsTimer.Start();
+            ResetStats();
+            if (bitmap != null) presented = 1;
             Page("Viewer");
             UpdateScreenCursor();
             StretchScreen();
@@ -190,19 +236,20 @@ namespace MacVNC
                 session.Mode == DisplayMode.Smooth ? "流畅" :
                 session.Mode == DisplayMode.Compatible ? "兼容" : "均衡";
             string size = bitmap.PixelWidth + " × " + bitmap.PixelHeight;
-            string fps = (presented / seconds).ToString("0") + "/" + FrameClock.Rate + " FPS";
-            string enc = string.IsNullOrEmpty(session.LastEncoding) ? "" : "  ·  " + session.LastEncoding;
-            LabelText("Resolution", size + "  ·  " + fps + enc + "  ·  " + rate);
-            Get<TextBlock>("Resolution").ToolTip = format + "  ·  " + session.LastEncoding + "  ·  " +
+            string fps = "新画面 " + (presented / seconds).ToString("0") + " FPS";
+            string hz = (outputSlots / seconds).ToString("0") + " Hz";
+            LabelText("Resolution", hz + "  ·  " + fps + "  ·  " + size + "  ·  " + rate);
+            Get<TextBlock>("Resolution").ToolTip = size + "  ·  " + format + "  ·  " + session.LastEncoding + "  ·  " +
                 (session.Continuous ? "连续推送" : "增量请求") +
                 (session.HasRemoteCursor ? "  ·  本地光标" : "") +
                 "\n解码 " + ((updates - lastUpdates) / seconds).ToString("0.0") + " 次/秒  ·  单次约 " +
                 session.LastUpdateMs + " ms  ·  接收 " + rate +
-                "\n界面提交 " + (presented / seconds).ToString("0.0") + " FPS  ·  目标 " + FrameClock.Rate +
-                " FPS\n仅统计有更新的画面，静止时可降至 0。" + lastDrag;
+                "\n输出调度 " + (outputSlots / seconds).ToString("0.0") + " / " + outputRate + " Hz  ·  沿用上帧 " +
+                Math.Max(0, outputSlots - presented) + " 次\n新画面 " + (presented / seconds).ToString("0.0") +
+                " FPS  ·  静止时可降至 0。输出调度不代表显示器实测刷新率。" + lastDrag;
             lastUpdates = updates;
             lastBytes = received;
-            presented = 0;
+            presented = outputSlots = 0;
             statsClock.Restart();
         }
 
@@ -218,7 +265,7 @@ namespace MacVNC
             {
                 bitmap = new WriteableBitmap(f.Width, f.Height, 96, 96, format, f.Bpp == 1 ? Bgr233.Palette() : null);
                 screen.Source = bitmap;
-                LabelText("Resolution", f.Width + " × " + f.Height + "  ·  目标 " + FrameClock.Rate + " FPS");
+                LabelText("Resolution", "固定 " + outputRate + " Hz  ·  " + f.Width + " × " + f.Height);
                 StretchScreen();
             }
             if (!bitmap.TryLock(new Duration(TimeSpan.Zero))) return false;
@@ -373,6 +420,7 @@ namespace MacVNC
             moveFlushTimer.Stop();
             FlushPendingMove(true);
             pointerThrottle.Reset();
+            wheel.Reset();
             if (draggingWindow) FinishDrag(false);
             if (session != null)
             {

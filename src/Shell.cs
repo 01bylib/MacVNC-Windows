@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("MacVNC")]
 [assembly: AssemblyDescription("Windows 远程桌面客户端")]
-[assembly: AssemblyVersion("0.4.2.0")]
+[assembly: AssemblyVersion("0.4.3.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacVNC
@@ -65,7 +65,7 @@ namespace MacVNC
 
         public Shell(string path)
         {
-            Title = "MacVNC 0.4.2";
+            Title = "MacVNC 0.4.3";
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = Math.Min(1060, SystemParameters.WorkArea.Width);
             Height = Math.Min(704, SystemParameters.WorkArea.Height);
@@ -157,7 +157,7 @@ namespace MacVNC
             Get<Grid>("Home").ColumnDefinitions[0].Width = new GridLength(art);
             ShowPart("Art", art > 0);
             Get<Grid>("Panel").Margin = new Thickness(w < 970 ? 26 : 38, 0, w < 970 ? 26 : 38, 0);
-            double barScale = Math.Min(1, width / 850);
+            double barScale = Math.Min(1, width / 980);
             Get<Grid>("Bar").LayoutTransform = new ScaleTransform(barScale, barScale);
         }
 
@@ -331,7 +331,7 @@ namespace MacVNC
             pacer = new FramePacer(Dispatcher, () =>
             {
                 if (session != current) return true;
-                if (!current.Frames.TryPresent(TryDisplayFrame)) return false;
+                if (!current.Frames.TryPresent(TryDisplayFrame, outputRate)) return false;
                 if (page == "Pending")
                 {
                     if (remember.IsChecked == true && book != null)
@@ -344,7 +344,8 @@ namespace MacVNC
                     StartViewer(d);
                 }
                 return true;
-            });
+            }, outputRate, OutputSlot);
+            pacer.SetPaused(WindowState == WindowState.Minimized);
             current.Updated += pacer.Notify;
             current.CursorUpdated += cursor => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
             {

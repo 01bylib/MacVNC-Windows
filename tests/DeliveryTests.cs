@@ -91,6 +91,7 @@ namespace MacVNC
             CheckDragCoalesceAndCleanup();
             CheckDragSeams();
             CheckPacing();
+            CheckWheel();
             CheckMode("continuous",0);
             CheckMode("smooth",1);
             CheckMode("compatible",2);
@@ -178,6 +179,34 @@ namespace MacVNC
             var r = new DirtyRegions();
             for (int i=0; i<1000; i++) r.Add(i*3, 0, 1, 1);
             Check(r.Count <= 32, "Bounded dirty list");
+        }
+
+        static void CheckWheel()
+        {
+            var wheel = new WheelInput();
+            Check(wheel.Speed == 4 && wheel.Add(120) == 4 && wheel.Add(-360) == -12, "Wheel default and signed multi-notch movement");
+            Check(wheel.Add(0) == 0 && wheel.Add(15) == 0 && wheel.Add(15) == 1, "High resolution wheel fractions accumulate");
+            Check(wheel.Add(-20) == 0 && wheel.Add(30) == 1, "Wheel reversal discards previous direction remainder");
+            wheel.Add(29);
+            wheel.Reset();
+            Check(wheel.Add(1) == 0, "Wheel fractions cleared on release");
+            foreach (int speed in new [] { 6,8,1,2,4 })
+            {
+                wheel.Cycle();
+                Check(wheel.Speed == speed && wheel.Add(-120) == -speed, "Wheel multiplier " + speed);
+            }
+            Check(wheel.Add(120*12) == 48, "Fast flick keeps more than ten detents");
+            Check(wheel.Add(int.MinValue) == -256 && wheel.Add(int.MaxValue) == 256, "Bound extreme wheel events");
+            var queue = new Outbox();
+            queue.Push(new byte[]{5,1,1,2,3,4}, true);
+            queue.Push(RfbClient.WheelPacket(258,772,5,-2));
+            queue.Push(new byte[]{5,0,2,3,4,5}, true);
+            byte[] output = new byte[4096];
+            Check(queue.Take(output) == 36 && BitConverter.ToString(output,6,24) ==
+                "05-15-01-02-03-04-05-05-01-02-03-04-05-15-01-02-03-04-05-05-01-02-03-04",
+                "Wheel burst preserves coordinates and held buttons between motion barriers");
+            queue.Push(RfbClient.WheelPacket(0,0,0,256));
+            Check(queue.Take(output) == 3072, "Largest wheel batch fits writer buffer");
         }
 
         static void CheckMotion()
@@ -341,32 +370,69 @@ namespace MacVNC
         {
             // A 1 kHz counter has a fractional number of ticks per frame.
             var clock = new FrameClock(1000);
-            clock.Presented(0, 0);
+            clock.Advance(0);
             Check(clock.Due == 17, "First deadline rounds up, not down");
-            for (int i = 1; i < 60000; i++)
-                clock.Presented(clock.Due + i%3, clock.Due);
+            for (int i = 1; i < 60000; i++) clock.Advance(clock.Due + i%3);
             Check(clock.Due == 1000000, "60 Hz without cumulative drift over 1000 seconds");
-            clock.Presented(clock.Due + 500, clock.Due);
-            Check(clock.Due == 1000517, "Do not burst after a stall");
-            var jitter = new FrameClock(60000);
-            int[] delay = { 0,5,2,7,4,1,6,3 };
-            for (int i = 0; i < 600; i++)
+            clock.Advance(clock.Due + 500);
+            Check(clock.Due == 1000517, "Skip missed deadlines without shifting phase");
+            clock.Start(0,30);
+            for (int i = 0; i < 30000; i++) clock.Advance(clock.Due + i%8);
+            Check(clock.Due == 1000000, "30 Hz under 0-7 ms timer jitter");
+            clock.Advance(1000029);
+            Check(clock.Due == 1000067, "A long render cannot cause two back-to-back outputs");
+
+            var box = new FrameMailbox();
+            var picture = new Framebuffer(4,1);
+            picture.Pixels[0] = 12;
+            box.Publish(picture);
+            box.BeforeDecode(picture);
+            picture.ResetDirty();
+            picture.Decode(Data(13,0,0,0),0,0,0,1,1);
+            box.Publish(picture);
+            Check(box.TryPresent(f => f.Pixels[0] == 12,60) && box.TryPresent(f => f.Pixels[0] == 13,60),
+                "Two early frames occupy successive slots");
+            Check(!box.TryPresent(f => true,60), "Empty slot does not count as a new frame");
+            box.Publish(picture);
+            box.BeforeDecode(picture);
+            picture.ResetDirty();
+            picture.Decode(Data(14,0,0,0),0,0,0,1,1);
+            box.Publish(picture);
+            Check(!box.TryPresent(f => false,60), "Retain both frames when the bitmap is locked");
+            System.Threading.Thread.Sleep(35);
+            Check(box.TryPresent(f => f.Pixels[0] == 14,60) && !box.TryPresent(f => true,60),
+                "Skip expired burst frame after a stall");
+            for (byte p = 1; p <= 3; p++)
             {
-                long arrival = 1000*i + 60*delay[i%delay.Length];
-                jitter.Presented(Math.Max(arrival,jitter.Due), arrival);
-                if (i >= 3 && jitter.Due != 1000*(i+1)+420) throw new Exception("Unstable jitter phase");
+                box.BeforeDecode(picture);
+                picture.ResetDirty();
+                picture.Decode(Data(p,0,0,0),0,p,0,1,1);
+                box.Publish(picture);
             }
-            Check(true, "Settle on 60 Hz under 0-7 ms of network jitter");
+            Check(box.TryPresent(f => f.Pixels[4] == 1 && f.Pixels[8] == 2 && f.Pixels[12] == 3 &&
+                f.Changes.Count == 1 && f.Changes[0].Width == 3,60), "Overload skips stale frames and combines incremental damage");
 
             int attempts = 0;
             var cancelled = new FramePacer(shell.Dispatcher, () => { attempts += 100; return true; });
             cancelled.Notify();
             cancelled.Dispose();
-            using (var pacer = new FramePacer(shell.Dispatcher, () => ++attempts >= 2))
+            int fresh = 0, repeated = 0;
+            using (var pacer = new FramePacer(shell.Dispatcher, () => ++attempts == 2, 60,
+                changed => { if (changed) fresh++; else repeated++; }))
             {
-                pacer.Notify();
-                PumpUntil(() => attempts >= 2);
-                Check(attempts == 2, "Busy bitmap retries and stale session notification is cancelled");
+                for (int i = 0; i < 100; ++i) pacer.Notify();
+                PumpUntil(() => attempts >= 4);
+                Check(fresh == 1 && repeated == attempts-1 && attempts < 100,
+                    "Fixed output holds frames without inflating new frame count or replaying notifications");
+                pacer.SetRate(30);
+                pacer.SetPaused(true);
+                int n = attempts;
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                PumpUntil(() => elapsed.ElapsedMilliseconds > 80);
+                Check(n == attempts, "Minimized session pauses output");
+                pacer.SetPaused(false);
+                PumpUntil(() => attempts > n);
+                Check(fresh == 1, "Resume fixed output without another network message");
             }
         }
 
@@ -392,14 +458,19 @@ namespace MacVNC
             Check(shell.Get<Image>("Screen").Cursor == null, "Returning to view-only restores local cursor");
             var status = shell.Get<TextBlock>("Resolution");
             PumpUntil(() => status.Text.Contains("iB/s"));
-            Check(status.Text.Contains("/60 FPS") && status.ToolTip.ToString().Contains("连续推送") &&
+            Check(status.Text.Contains(" Hz") && status.Text.Contains("新画面") && status.ToolTip.ToString().Contains("连续推送") &&
                 status.ToolTip.ToString().Contains("本地光标") && status.ToolTip.ToString().Contains("解码"),
                 "Show actual FPS, target, decoder rate, local cursor and push mode");
 
             Send(stream,0,0,0,1, 0,0,0,0,0,5,0,4, 255,255,255,33);
             Expect(wire,new byte[]{150,1,0,0,0,0,0,5,0,4}, "Push region follows resize without per-frame polling");
             Expect(wire,new byte[]{3,0,0,0,0,0,0,5,0,4}, "Request full refresh during push");
-            PumpUntil(() => status.Text.Contains("  0/60 FPS"));
+            PumpUntil(() => status.Text.Contains("新画面 0 FPS"));
+            Check(status.ToolTip.ToString().Contains("沿用上帧"), "Show repeated slots separately from fresh frames");
+            Click("OutputRate");
+            PumpUntil(() => status.ToolTip.ToString().Contains("/ 30 Hz"));
+            Check(status.Text.Contains("新画面 0 FPS"), "Switch to 30 Hz while idle without a pixel update");
+            Click("OutputRate");
             Check(shell.Get<Image>("Screen").Source == image, "Hold last image on empty or size-only update");
             var replacement = new byte[80];
             replacement[0] = 77;
@@ -466,7 +537,7 @@ namespace MacVNC
                         Check(bytes[1]==248 && bytes[10]==255, "RGB565 partial update");
                         var status = shell.Get<TextBlock>("Resolution");
                         PumpUntil(() => status.Text.Contains("iB/s"));
-                        Check(status.Text.Contains("/60 FPS") && status.ToolTip.ToString().Contains("增量请求"),
+                        Check(status.ToolTip.ToString().Contains("/ 60 Hz") && status.ToolTip.ToString().Contains("增量请求"),
                             "Live throughput counter and default pull mode");
                         // Stop pumping WPF while the reader processes a burst of disjoint changes.
                         wire.Take(10);

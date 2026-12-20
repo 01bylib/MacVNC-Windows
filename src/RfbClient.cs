@@ -454,6 +454,32 @@ namespace MacVNC
             Enqueue(new byte[] { 5, mask, (byte)(x >> 8), (byte)x, (byte)(y >> 8), (byte)y }, motion);
         }
 
+        // Even a fast flick occupies a single slot in the bounded outbox.
+        // One press/release pair per step, retaining any physical button state.
+        internal const int MaxWheelSteps = 256;
+        internal static byte[] WheelPacket(int x, int y, byte buttons, int steps)
+        {
+            if (steps == 0 || steps < -MaxWheelSteps || steps > MaxWheelSteps)
+                throw new ArgumentOutOfRangeException("steps");
+            var packet = new byte[12 * Math.Abs(steps)];
+            byte pressed = (byte)(buttons | (steps > 0 ? 8 : 16));
+            for (int offset = 0; offset < packet.Length; offset += 6)
+            {
+                packet[offset] = 5;
+                packet[offset+1] = offset % 12 == 0 ? pressed : buttons;
+                packet[offset+2] = (byte)(x >> 8);
+                packet[offset+3] = (byte)x;
+                packet[offset+4] = (byte)(y >> 8);
+                packet[offset+5] = (byte)y;
+            }
+            return packet;
+        }
+
+        public void Wheel(int x, int y, byte buttons, int steps)
+        {
+            if (steps != 0) Enqueue(WheelPacket(x, y, buttons, steps));
+        }
+
         public void Key(uint symbol, bool down)
         {
             Enqueue(new byte[] { 4, (byte)(down ? 1 : 0), 0,0, (byte)(symbol >> 24),

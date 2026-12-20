@@ -7,31 +7,37 @@ using Microsoft.Win32.SafeHandles;
 
 namespace MacVNC
 {
-    // Use an absolute 1/60 second grid. Rounding each interval to 16 or 17 ms
-    // would drift. After an idle period or a stall, never replay missed slots.
+    // A single absolute timeline runs independently of packet arrival. Missed
+    // deadlines are skipped, never replayed in a burst on the dispatcher.
     internal sealed class FrameClock
     {
-        public const int Rate = 60;
+        public const int DefaultRate = 60;
         readonly long frequency;
         long anchor, slot;
         public long Due { get; private set; }
+        public int Rate { get; private set; }
 
-        public FrameClock(long ticksPerSecond) { frequency = ticksPerSecond; }
-
-        public void Presented(long now, long arrival)
+        public FrameClock(long ticksPerSecond, int rate = DefaultRate)
         {
-            if (slot == 0 || now - Due > frequency / (Rate * 2))
-            {
-                anchor = now;
-                slot = 0;
-            }
-            else if (arrival > Due)
-            {
-                // Move the grid to the latest source phase after a late arrival.
-                // A late timer or a busy renderer alone must never accumulate drift.
-                anchor += arrival - Due;
-            }
-            Due = anchor + (++slot * frequency + Rate - 1) / Rate;
+            frequency = ticksPerSecond;
+            Start(0, rate);
+        }
+
+        public void Start(long now, int rate)
+        {
+            if (rate != 60 && rate != 30) throw new ArgumentOutOfRangeException("rate");
+            Rate = rate;
+            slot = 0;
+            anchor = Due = now;
+        }
+
+        public void Advance(long now)
+        {
+            // Leave at least half a period before the following tick, even if
+            // Windows resumed this dispatcher several deadlines late.
+            long elapsed = Math.Max(0L, now - anchor);
+            slot = Math.Max(slot + 1, (elapsed * Rate + frequency / 2) / frequency + 1);
+            Due = anchor + (slot * frequency + Rate - 1) / Rate;
         }
     }
 
@@ -60,24 +66,30 @@ namespace MacVNC
         }
     }
 
-    // FrameMailbox notifies only on empty -> nonempty. Keep that work pending
-    // until a successful WPF write. No periodic wake-ups on a static desktop.
+    // Only the first completed picture starts the clock. Later arrivals update
+    // the mailbox without posting extra UI work or moving the deadlines.
     internal sealed class FramePacer : IDisposable
     {
         readonly FrameClock clock = new FrameClock(Stopwatch.Frequency);
         readonly Dispatcher dispatcher;
         readonly Func<bool> present;
+        readonly Action<bool> output;
         readonly Action run;
         readonly FrameAlarm alarm = new FrameAlarm();
         readonly RegisteredWaitHandle registration;
         readonly DispatcherTimer fallback;
         volatile bool disposed;
-        long arrival;
+        int started;
+        bool paused, sleeping, cold = true;
+        int rate;
 
-        public FramePacer(Dispatcher dispatcher, Func<bool> present)
+        public FramePacer(Dispatcher dispatcher, Func<bool> present,
+            int rate = FrameClock.DefaultRate, Action<bool> output = null)
         {
             this.dispatcher = dispatcher;
             this.present = present;
+            this.output = output;
+            SetRate(rate);
             run = PresentWhenDue;
             fallback = new DispatcherTimer(DispatcherPriority.Input, dispatcher);
             fallback.Tick += delegate { fallback.Stop(); PresentWhenDue(); };
@@ -86,10 +98,24 @@ namespace MacVNC
                     null, Timeout.Infinite, false);
         }
 
+        public void SetRate(int value)
+        {
+            if (value != 30 && value != 60) throw new ArgumentOutOfRangeException("value");
+            rate = value;
+        }
+
+        public void SetPaused(bool value)
+        {
+            paused = value;
+            if (paused || !sleeping) return;
+            sleeping = false;
+            cold = true;
+            Post();
+        }
+
         public void Notify()
         {
-            Interlocked.Exchange(ref arrival, Stopwatch.GetTimestamp());
-            Post();
+            if (Interlocked.Exchange(ref started, 1) == 0) Post();
         }
 
         void Post()
@@ -101,19 +127,27 @@ namespace MacVNC
         void PresentWhenDue()
         {
             if (disposed) return;
+            if (paused) { sleeping = true; return; }
             long now = Stopwatch.GetTimestamp();
-            long remaining = clock.Due - now;
-            if (remaining <= 0)
+            if (cold)
             {
-                long arrived = Interlocked.Read(ref arrival);
-                if (present())
-                {
-                    clock.Presented(now, arrived);
-                    return;
-                }
-                // A locked bitmap or an in-progress snapshot does not use a slot.
-                remaining = Math.Max(1L, Stopwatch.Frequency / 1000);
+                // A short initial cushion places the sampling point away from
+                // the typical arrival edge. It is paid once, not on each update.
+                clock.Start(now + Stopwatch.Frequency / 125, rate);
+                cold = false;
             }
+            if (now >= clock.Due)
+            {
+                if (clock.Rate != rate) clock.Start(now, rate);
+                bool fresh = present();
+                if (disposed) return;
+                if (output != null) output(fresh);
+                if (disposed) return;
+                // A bitmap copy may take more than half a slot. Use its start
+                // time so an on-time 10 ms upload still gets the next 60 Hz slot.
+                clock.Advance(now);
+            }
+            long remaining = Math.Max(1L, clock.Due - Stopwatch.GetTimestamp());
             if (!alarm.Arm(remaining))
             {
                 fallback.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling(

@@ -65,6 +65,11 @@ namespace MacVNC
                 }
                 shell.DisplayFrame(frame);
                 Render("viewer", 1060, 704);
+                Render("viewer-compact", 760, 500);
+                var disconnect = shell.Get<Button>("Disconnect");
+                var tools = shell.Get<Grid>("WindowTools");
+                Check(disconnect.TranslatePoint(new Point(disconnect.ActualWidth,0), tools).X <= 0,
+                    "Compact toolbar clears title bar controls");
                 Click("Scale");
                 Render("native", 1060, 704);
                 Click("Disconnect");

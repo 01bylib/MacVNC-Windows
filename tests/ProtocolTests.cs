@@ -204,9 +204,23 @@ namespace MacVNC
                             "Only endpoint persisted on success");
                         Expect(wire,new byte[]{3,1,0,0,0,0,0,3,0,2}, "Incremental request");
                         Check(!shell.ForwardKey(Key.A, true, false), "View-only rejects key events");
+                        Check(!shell.ForwardWheel(120), "View-only rejects wheel events");
                         var watch = shell.Get<CheckBox>("Watch");
                         watch.IsChecked = false;
                         watch.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                        var detent = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, 120)
+                        {
+                            RoutedEvent = Mouse.PreviewMouseWheelEvent
+                        };
+                        shell.Get<Image>("Screen").RaiseEvent(detent);
+                        Check(detent.Handled, "Viewer forwards wheel event before the local scroll viewer");
+                        for (int i = 0; i < 4; i++)
+                            Expect(wire, new byte[]{5,8,0,0,0,0,5,0,0,0,0,0}, "Default wheel up pair " + (i+1));
+                        Click("WheelSpeed");
+                        Check(shell.ForwardWheel(-60), "Change to six steps per detent while connected");
+                        for (int i = 0; i < 3; i++)
+                            Expect(wire, new byte[]{5,16,0,0,0,0,5,0,0,0,0,0}, "Half detent wheel down pair " + (i+1));
+                        for (int i = 0; i < 4; i++) Click("WheelSpeed");
                         Check(shell.ForwardKey(Key.LeftCtrl, true, false), "Control mode forwards key events");
                         watch.IsChecked = true;
                         watch.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));

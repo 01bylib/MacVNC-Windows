@@ -52,7 +52,7 @@ namespace MacVNC
                         }
                     }
                     return true;
-                })))
+                }, FrameClock.DefaultRate), FrameClock.DefaultRate, window.OutputSlot))
                 {
                     foreach (char c in "testonly") password.AppendChar(c);
                     client.Updated += pacer.Notify;
