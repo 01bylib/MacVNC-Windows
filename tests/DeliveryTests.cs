@@ -86,6 +86,7 @@ namespace MacVNC
             CheckPointerThrottle();
             CheckRemoteCursor();
             CheckDragCoalesceAndCleanup();
+            CheckDragSeams();
             CheckPacing();
             CheckMode("continuous",0);
             CheckMode("smooth",1);

@@ -1,4 +1,4 @@
-﻿OK Render home
+OK Render home
 OK Render compact
 OK Render guide
 OK Render compact-guide
@@ -151,6 +151,17 @@ OK Request sent after companion body
 OK Split horizontal drag band coalesced with companion body into one frame
 OK Post-drag targeted non-incremental cleanup covers drag bounds with margin
 OK Manual full refresh requests entire screen
+OK No extra waiting outside drags
+OK Complete drag desktop is immediately eligible
+OK Small drag damage alone bypasses waiting
+OK Vertical strip waits only during drag
+OK Do not halve cadence for repeated single strips
+OK Shared 24 ms drag wait budget
+OK Revisiting leading strip separates successive motions
+OK Large first piece allows a late title bar
+OK Drag fixture switches to push
+OK Four split window moves, mixed frames 0, publications 5 including initial image
+OK Back-to-back partial moves never combine different positions
 OK First deadline rounds up, not down
 OK 60 Hz without cumulative drift over 1000 seconds
 OK Do not burst after a stall
@@ -197,4 +208,4 @@ OK Requested BGR32
 OK Legacy encoding list
 OK Initial frame request
 OK WPF mode compatible
-PASS 199 checks
+PASS 210 checks

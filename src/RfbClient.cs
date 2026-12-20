@@ -69,49 +69,20 @@ namespace MacVNC
                 new Thread(WriteLoop) { IsBackground = true, Name = "VNC writer" }.Start();
                 Request(false);
                 bool received = false;
-                bool pendingPublish = false;
-                int burst = 0;
-                long burstStart = 0;
-                const int MaxBurstUpdates = 8;
-                long normalBurstTicks = Math.Max(1L, Stopwatch.Frequency * 4 / 1000);
-                long dragBurstTicks = Math.Max(1L, Stopwatch.Frequency * 24 / 1000);
+                var batch = new UpdateBatch(Stopwatch.Frequency);
+                Func<bool> stopWaiting = () => closed || !dragging;
                 while (!closed)
                 {
-                    long limit = dragging ? dragBurstTicks : normalBurstTicks;
-                    if (pendingPublish && (!input.HasDataAvailable || burst >= MaxBurstUpdates ||
-                        Stopwatch.GetTimestamp() - burstStart >= limit))
-                    {
-                        FlushFrame(ref pendingPublish, ref burst);
-                    }
+                    if (batch.Pending && (!batch.CanContinue(Stopwatch.GetTimestamp(), dragging) ||
+                        !input.WaitForDataUntil(batch.WaitUntil, stopWaiting)))
+                        FlushFrame(batch);
                     switch (input.Byte())
                     {
                         case 0:
-                            bool resized, isDragBand;
-                            if (Update(!pendingPublish, out resized, out isDragBand))
+                            if (Update(batch))
                             {
                                 if (!received) { client.ReceiveTimeout = 0; received = true; }
                                 Interlocked.Increment(ref decoded);
-                                if (!pendingPublish)
-                                {
-                                    pendingPublish = true;
-                                    burst = 1;
-                                    burstStart = Stopwatch.GetTimestamp();
-                                }
-                                else burst++;
-                                bool more = input.HasDataAvailable;
-                                if (!more && isDragBand && burst == 1)
-                                    more = input.WaitForData(16, () => closed);
-                                long burstLimit = dragging ? dragBurstTicks : normalBurstTicks;
-                                if (!more || burst >= MaxBurstUpdates ||
-                                    Stopwatch.GetTimestamp() - burstStart >= burstLimit)
-                                {
-                                    FlushFrame(ref pendingPublish, ref burst);
-                                }
-                            }
-                            else if (resized)
-                            {
-                                pendingPublish = false;
-                                burst = 0;
                             }
                             break;
                         case 150: ContinuousNotice(); break;
@@ -246,17 +217,14 @@ namespace MacVNC
                 });
         }
 
-        void FlushFrame(ref bool pendingPublish, ref int burst)
+        void FlushFrame(UpdateBatch batch)
         {
-            pendingPublish = false;
-            burst = 0;
+            batch.Clear();
             if (Updated != null && Frames.Publish(frame)) Updated();
         }
 
-        bool Update(bool firstInBurst, out bool resized, out bool isDragBand)
+        bool Update(UpdateBatch batch)
         {
-            resized = false;
-            isDragBand = false;
             input.Byte();
             int count = input.U16();
             long start = Stopwatch.GetTimestamp();
@@ -270,12 +238,12 @@ namespace MacVNC
                 if (encoding == -223)
                 {
                     if (i != count - 1) throw new InvalidDataException("远端尺寸更新顺序无效。");
-                    if (firstInBurst && !hasPixels) Frames.BeforeDecode(frame);
+                    if (!batch.Pending && !hasPixels) Frames.BeforeDecode(frame);
+                    batch.Clear();
                     frame.Resize(w, h);
                     ResetDragTracking();
                     if (continuous) EnableContinuous();
                     Request(false);
-                    resized = true;
                     // Keep the last picture until actual pixels arrive for the new size.
                     return false;
                 }
@@ -299,7 +267,8 @@ namespace MacVNC
                 }
                 if (!hasPixels)
                 {
-                    if (firstInBurst)
+                    if (batch.StartsNextPass(x, y, w, h)) FlushFrame(batch);
+                    if (!batch.Pending)
                     {
                         // Issue the next request before any potentially expensive snapshot copy.
                         Frames.BeforeDecode(frame);
@@ -320,9 +289,9 @@ namespace MacVNC
             {
                 int elapsedMs = (int)Math.Min(10000L, (Stopwatch.GetTimestamp() - start) * 1000L / Stopwatch.Frequency);
                 lastUpdateMs = elapsedMs;
-                int spanW = maxX - minX, spanH = maxY - minY;
-                if (dragging && spanH <= 260 && spanW >= 320 && spanW >= spanH * 2)
-                    isDragBand = true;
+                bool full = frame.Changes.Count == 1 && frame.Changes[0].Width == frame.Width &&
+                    frame.Changes[0].Height == frame.Height;
+                batch.Add(Stopwatch.GetTimestamp(), dragging, minX, minY, maxX - minX, maxY - minY, full);
                 RecordDragRegion(minX, minY, maxX, maxY);
             }
             return hasPixels;

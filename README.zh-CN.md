@@ -1,4 +1,4 @@
-# MacVNC 0.4 · Windows 局域网直连 Mac 远程桌面
+# MacVNC 0.4.1 · Windows 局域网直连 Mac 远程桌面
 
 [English](README.md) · **简体中文**
 
@@ -32,7 +32,7 @@ MacVNC 是一款**面向局域网（LAN）直连**的 Windows 远程桌面客户
 
 ```powershell
 .\build.ps1
-.\dist\MacVNC-0.4.exe
+.\dist\MacVNC-0.4.1.exe
 ```
 
 构建脚本调用系统自带的 C# 编译器，生成单文件客户端。仓库只跟踪源码、测试、文档和资源，`dist` 中的构建产物不随源码提交。
@@ -41,7 +41,7 @@ MacVNC 是一款**面向局域网（LAN）直连**的 Windows 远程桌面客户
 
 1. 在已更新安全补丁的 Mac 上，打开「系统设置 → 通用 → 共享 → 屏幕共享」，点按信息按钮。若已使用「远程管理」，请在该项下设置。两项不能同时开启。参见 [Apple 屏幕共享设置](https://support.apple.com/zh-cn/guide/mac-help/mh11848/mac)。
 2. 在屏幕共享的「允许访问」列表中确认你的 Mac 账户有权限。**默认账户模式无需设置 VNC 专用密码**。使用平时登录这台 Mac 的用户名和登录密码。推荐使用本机账户短名称，参见 [Apple 账户名称说明](https://support.apple.com/zh-cn/guide/mac-help/mh35548/mac)。
-3. 在 Windows 10/11 x64、.NET Framework 4.8 或更高的 4.x 运行时上打开 `dist\MacVNC-0.4.exe`。填写 Mac 的 IP 地址或主机名，保持[默认 TCP 端口 5900](https://support.apple.com/zh-cn/guide/mac-help/mchl67d5398b/27/mac/27)，填写用户名与登录密码后点击「连接」。已有设备地址可直接从「我的设备」中选取。
+3. 在 Windows 10/11 x64、.NET Framework 4.8 或更高的 4.x 运行时上打开 `dist\MacVNC-0.4.1.exe`。填写 Mac 的 IP 地址或主机名，保持[默认 TCP 端口 5900](https://support.apple.com/zh-cn/guide/mac-help/mchl67d5398b/27/mac/27)，填写用户名与登录密码后点击「连接」。已有设备地址可直接从「我的设备」中选取。
 
 **连接安全**　Mac 账户模式采用 Apple Remote Desktop 的 ARD 30 认证，仅对登录数据加密。该模式不能验证服务器身份，也不加密后续桌面和按键。仅在可信设备和网络间使用，优先通过受控 VPN 或已验证的加密隧道访问。切勿把 5900 映射到公网。
 
@@ -79,6 +79,8 @@ MacVNC 是一款**面向局域网（LAN）直连**的 Windows 远程桌面客户
 保存的名称、地址、端口和查看偏好位于 `%LOCALAPPDATA%\MacVNC\devices.json`。用户名和密码不会写入文件。应用不扫描网络，不后台重连，也不同步 Windows 剪贴板。单个窗口同时连接一台 Mac。
 
 ## 常见问题
+
+- **拖动时窗口上下错位**　0.4.1 会自动合并分批到达的画面，三种模式都生效。拖动时每组最多预留 24 毫秒等候其他分块。若分块间隔过长，仍可能短暂错位。松手后若还有残影，可点工具栏的「刷新」。详见[本地模拟测试](docs/Verification.md)。
 
 - **提示找不到主机**　优先使用 Mac「系统设置 → 网络」中当前网络接口的 IP 地址。主机名依赖 Windows 的名称解析能力。地址栏只填主机，端口单独填。
 - **Mac 账户验证失败**　确认连接的是正确的 Mac。用该 Mac 的本地账户短名称和登录密码，检查共享的「允许访问」列表。账户名与密码各限 63 个 UTF-8 字节，超长输入会被拒绝，不会被截断。

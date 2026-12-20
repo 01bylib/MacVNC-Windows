@@ -32,16 +32,15 @@ namespace MacVNC
             if (bufferSize > 0) buffer = new byte[bufferSize];
         }
 
-        public bool WaitForData(int timeoutMs, Func<bool> stop)
+        public bool WaitForDataUntil(long deadline, Func<bool> stop)
         {
             if (HasDataAvailable) return true;
-            if (socket == null || timeoutMs <= 0) return false;
-            long deadline = Stopwatch.GetTimestamp() + Math.Max(1L, Stopwatch.Frequency * timeoutMs / 1000);
+            if (socket == null || deadline <= 0) return false;
             while (!stop())
             {
                 long left = deadline - Stopwatch.GetTimestamp();
                 if (left <= 0) return HasDataAvailable;
-                int sliceUs = (int)Math.Min(4000L, Math.Max(500L, left * 1000000L / Stopwatch.Frequency));
+                int sliceUs = (int)Math.Min(4000L, Math.Max(1L, left * 1000000L / Stopwatch.Frequency));
                 try
                 {
                     if (socket.Poll(sliceUs, SelectMode.SelectRead))

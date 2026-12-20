@@ -1,4 +1,4 @@
-# MacVNC 0.4 · Direct LAN Remote Desktop for Mac on Windows
+# MacVNC 0.4.1 · Direct LAN Remote Desktop for Mac on Windows
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -32,7 +32,7 @@ Use Windows 10 or 11 (x64) with .NET Framework 4.8 or a later 4.x release. Open 
 
 ```powershell
 .\build.ps1
-.\dist\MacVNC-0.4.exe
+.\dist\MacVNC-0.4.1.exe
 ```
 
 The build script uses the C# compiler included with .NET Framework and produces a single executable. The repository excludes generated files in `dist`.
@@ -43,7 +43,7 @@ The app currently uses Simplified Chinese. The steps below include the labels yo
 
 1. On the Mac, install the latest security updates. Open **System Settings → General → Sharing**, turn on **Screen Sharing**, and click its info button. If you already use Remote Management, configure access there. macOS allows only one of these services at a time. See [Apple’s Screen Sharing guide](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac).
 2. Under **Allow access for**, make sure your Mac account has permission. **You don’t need a separate VNC password for the default login mode.** Use your Mac login password and preferably your [short account name](https://support.apple.com/guide/mac-help/if-you-forgot-your-user-or-account-name-mh35548/mac).
-3. On Windows, open `dist\MacVNC-0.4.exe`. Enter the Mac’s IP address or hostname in **Mac 地址**, or select a saved address under **我的设备** (My Devices). Leave **端口** (Port) at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port. Enter your username in **用户名** and password in **登录密码**, then click **连接** (Connect).
+3. On Windows, open `dist\MacVNC-0.4.1.exe`. Enter the Mac’s IP address or hostname in **Mac 地址**, or select a saved address under **我的设备** (My Devices). Leave **端口** (Port) at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port. Enter your username in **用户名** and password in **登录密码**, then click **连接** (Connect).
 
 **Connection security** — Mac account mode uses Apple Remote Desktop authentication (ARD, security type 30). It encrypts the login credentials. It does not verify the server’s identity or encrypt subsequent screen updates and keystrokes. Connect only to trusted devices over trusted networks. Prefer a VPN or a verified encrypted tunnel. Never expose port 5900 directly to the internet.
 
@@ -81,6 +81,8 @@ If the decoded rate stays below 60 during continuous motion, try **流畅** (Smo
 MacVNC stores device names, addresses, ports, and view-only preferences in `%LOCALAPPDATA%\MacVNC\devices.json`. It never saves usernames or passwords to that file. Each window connects to one Mac at a time. The client does not scan the network, reconnect in the background, or sync the Windows clipboard.
 
 ## Troubleshooting
+
+- **Window sections move out of sync during a drag.** Version 0.4.1 groups related updates before drawing. This is automatic in all three display modes. The client allows up to 24 ms for related pieces to arrive. Longer gaps can still cause a visible split. If part of a window remains out of place after release, use **刷新** (Refresh). See the [local simulation results](docs/Verification.md).
 
 - **Host not found** — Try the IP address of the active connection under **System Settings → Network** on the Mac. Hostnames depend on Windows name resolution. Enter the port in its own field.
 - **Mac account rejected** — Check the destination, short account name, login password, and Screen Sharing access list. Both username and password have a limit of 63 UTF-8 bytes each. The client rejects longer values without truncating them.

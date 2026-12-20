@@ -23,9 +23,9 @@ try {
         return
     }
     if (!$TestOnly) {
-        & $csc @common '/target:winexe' '/out:dist\MacVNC-0.4.exe' 'src\*.cs'
+        & $csc @common '/target:winexe' '/out:dist\MacVNC-0.4.1.exe' 'src\*.cs'
         if ($LASTEXITCODE) { throw 'Compile failed' }
-        Write-Host 'Built dist\MacVNC-0.4.exe'
+        Write-Host 'Built dist\MacVNC-0.4.1.exe'
     }
     if ($Test -or $TestOnly) {
         $env:MACVNC_TEST_NODE = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source

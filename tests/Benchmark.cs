@@ -31,6 +31,7 @@ namespace MacVNC
                 Timing();
                 foreach (int hz in new [] { 120, 60, 30 }) Cadence(window, hz);
                 Cadence(window, 60, true);
+                Cadence(window, 60, false, true);
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MACVNC_TEST_NODE"))) CompareModes();
                 else Console.WriteLine("Node.js unavailable, skipping the optional compression sample.");
                 return 0;

@@ -11,23 +11,47 @@ namespace MacVNC
 {
     internal static partial class Benchmark
     {
+        static byte[] HextileBand(int width, int y, int height, int bpp)
+        {
+            var data = new byte[16 + ((width+15)/16)*((height+15)/16)*(1+bpp)];
+            data[3] = 1;
+            data[6] = (byte)(y >> 8); data[7] = (byte)y;
+            data[8] = (byte)(width >> 8); data[9] = (byte)width;
+            data[10] = (byte)(height >> 8); data[11] = (byte)height;
+            data[15] = 5;
+            return data;
+        }
+
+        static void WaitForTick(FrameAlarm timer, long due)
+        {
+            long left = due - Stopwatch.GetTimestamp();
+            if (left <= 0) return;
+            if (!timer.Arm(left)) Thread.Sleep((int)Math.Ceiling(left*1000.0/Stopwatch.Frequency));
+            else if (!timer.WaitOne(1000)) throw new TimeoutException("Source timer");
+        }
+
         // Exercise TCP -> Hextile -> mailbox -> production pacer -> WPF bitmap.
         // Every tile changes with each input. This does not measure monitor scanout.
-        static void Cadence(Shell window, int sourceRate, bool jitter = false)
+        static void Cadence(Shell window, int sourceRate, bool jitter = false, bool drag = false)
         {
             const int width = 1920, height = 1080;
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var times = new List<long>();
-            int previous = 0, duplicates = 0;
+            int previous = 0, duplicates = 0, mixed = 0;
+            int bpp = drag ? 2 : 4;
+            var parts = drag ? new [] { HextileBand(1280,0,160,bpp), HextileBand(1280,160,480,bpp),
+                HextileBand(1280,640,160,bpp) } : new [] { HextileBand(width,0,height,bpp) };
             try
             {
-                using (var client = new RfbClient(DisplayMode.Balanced))
+                using (var client = new RfbClient(drag ? DisplayMode.Smooth : DisplayMode.Balanced))
                 using (var password = new SecureString())
                 using (var pacer = new FramePacer(window.Dispatcher, () => client.Frames.TryPresent(f =>
                 {
                     if (!window.TryDisplayFrame(f)) return false;
                     int serial = f.Pixels[0] + (f.Pixels[1] << 8);
+                    if (drag && (f.Pixels[160*width*bpp] != (byte)serial ||
+                        f.Pixels[640*width*bpp] != (byte)serial)) mixed++;
                     if (serial <= previous) duplicates++;
                     previous = serial;
                     times.Add(Stopwatch.GetTimestamp());
@@ -47,6 +71,7 @@ namespace MacVNC
                         var stream = socket.GetStream();
                         var wire = new Wire(stream);
                         Handshake(stream, wire, width, height);
+                        if (drag) client.SetDragging(true);
                         var loop = new DispatcherFrame();
                         Exception error = null;
                         int frames = sourceRate * 4;
@@ -54,35 +79,29 @@ namespace MacVNC
                         {
                             try
                             {
-                                var data = new byte[16 + ((width+15)/16)*((height+15)/16)*5];
-                                data[3] = 1;
-                                data[8] = width >> 8; data[9] = width & 255;
-                                data[10] = height >> 8; data[11] = height & 255;
-                                data[15] = 5;
                                 using (var timer = new FrameAlarm())
                                 {
                                     long start = Stopwatch.GetTimestamp();
                                     for (int i = 1; i <= frames; i++)
                                     {
-                                        for (int p = 16; p < data.Length; p += 5)
+                                        foreach (var data in parts)
+                                        for (int p = 16; p < data.Length; p += bpp + 1)
                                         {
                                             data[p] = 2;
                                             data[p+1] = (byte)i;
                                             data[p+2] = (byte)(i>>8);
-                                            data[p+3] = (byte)(p+i);
+                                            if (bpp == 4) data[p+3] = (byte)(p+i);
                                         }
                                         // Repeat delays of 0,5,2,7,4,1,6,3 ms without changing the mean source rate.
                                         long delay = jitter ? ((i-1)*5 % 8) * Stopwatch.Frequency / 1000 : 0;
-                                        long left = start + i * Stopwatch.Frequency / sourceRate + delay - Stopwatch.GetTimestamp();
-                                        if (left > 0)
+                                        long due = start + i * Stopwatch.Frequency / sourceRate + delay;
+                                        for (int part = 0; part < parts.Length; part++)
                                         {
-                                            if (!timer.Arm(left))
-                                                Thread.Sleep((int)Math.Ceiling(left*1000.0/Stopwatch.Frequency));
-                                            else if (!timer.WaitOne(1000)) throw new TimeoutException("Source timer");
+                                            WaitForTick(timer, due + part * 2 * Stopwatch.Frequency / 1000);
+                                            Send(stream, parts[part]);
+                                            if (wire.Byte() != 3 || wire.Byte() != 1) throw new Exception("Expected incremental request");
+                                            wire.Take(8);
                                         }
-                                        Send(stream, data);
-                                        if (wire.Byte() != 3 || wire.Byte() != 1) throw new Exception("Expected incremental request");
-                                        wire.Take(8);
                                     }
                                 }
                                 Thread.Sleep(300); // allow final presentation, verify no duplicate writes while idle
@@ -94,7 +113,9 @@ namespace MacVNC
                         Dispatcher.PushFrame(loop);
                         server.Join();
                         if (error != null) throw error;
-                        if (previous != frames || duplicates != 0 || client.DecodedUpdates != frames || times.Count < 3)
+                        if (drag) Console.WriteLine("Split drag, 3 bands at +0/2/4 ms: {0} mixed out of {1} submissions", mixed, times.Count);
+                        if (previous != frames || (!drag && duplicates != 0) ||
+                            client.DecodedUpdates != frames * parts.Length || times.Count < 3)
                             throw new Exception("Missing last frame, duplicate presentation or incomplete stream");
                         int first = times.FindIndex(t => t - times[0] >= Stopwatch.Frequency / 2);
                         int last = times.Count - 1;
