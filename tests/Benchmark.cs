@@ -17,7 +17,7 @@ namespace MacVNC
     internal static partial class Benchmark
     {
         [STAThread]
-        public static int Main()
+        public static int Main(string[] args)
         {
             try
             {
@@ -25,6 +25,13 @@ namespace MacVNC
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 var window = new Shell(Path.GetFullPath("build/benchmark-devices.json"));
                 window.StartViewer(Device.Parse("127.0.0.1", "5900", "", true));
+                if (args.Length > 0 && args[0] == "--drag")
+                {
+                    DragLatency(window, false);
+                    DragLatency(window, true);
+                    DragLatency(window, true, true);
+                    return 0;
+                }
                 Run(window, "two corners 4K", 3840, 2160, 0, true);
                 Run(window, "Raw 1080p", 1920, 1080, 0, false);
                 Run(window, "solid Hextile 1080p", 1920, 1080, 5, false);
@@ -84,9 +91,10 @@ namespace MacVNC
         {
             // Use a fixed input, without reading any actual user desktop.
             var source = new BitmapImage(new Uri(Path.GetFullPath("docs/home.png")));
-            foreach (int bpp in new [] { 4, 2 })
+            foreach (int bpp in new [] { 4, 2, 1 })
             {
-                var image = new FormatConvertedBitmap(source, bpp == 2 ? PixelFormats.Bgr565 : PixelFormats.Bgr32, null, 0);
+                var image = new FormatConvertedBitmap(source, bpp == 1 ? PixelFormats.Indexed8 :
+                    bpp == 2 ? PixelFormats.Bgr565 : PixelFormats.Bgr32, bpp == 1 ? Bgr233.Palette() : null, 0);
                 int width = image.PixelWidth, height = image.PixelHeight;
                 var original = new byte[width * height * bpp];
                 image.CopyPixels(original, width * bpp, 0);

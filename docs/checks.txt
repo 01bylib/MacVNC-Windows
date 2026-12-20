@@ -119,7 +119,28 @@ OK ZRLE oversized run
 OK ZRLE bad index
 OK Extra inflated data
 OK Bound compressed bytes
+OK Mixed Hextile spans at 8 bpp
 OK Mixed Hextile spans at 16 bpp
+OK BGR233 ZRLE tile 0
+OK BGR233 ZRLE tile 1
+OK BGR233 ZRLE tile 2
+OK BGR233 ZRLE tile 3
+OK BGR233 native cursor
+OK Body transfer does not spend the drag wait budget 0
+OK Learn translated three-piece pass 0
+OK Body transfer does not spend the drag wait budget 1
+OK Learn translated three-piece pass 1
+OK Body transfer does not spend the drag wait budget 2
+OK Learn translated three-piece pass 2
+OK Changed final shape cancels prediction and bounds pass
+OK Stable single rectangle avoids holding finished image
+OK New drag cannot inherit the last motion's prediction
+OK A returning non-leading strip starts a new pass 0
+OK A returning non-leading strip starts a new pass 1
+OK A returning non-leading strip starts a new pass 2
+OK Missing lower strip cannot finish a reordered drag
+OK Reordered regions finish immediately once coverage matches
+OK Resize drops the previous window layout
 OK Mixed Hextile spans at 32 bpp
 OK Only one initial UI notification
 OK Merge while UI is busy
@@ -159,6 +180,7 @@ OK Do not halve cadence for repeated single strips
 OK Shared 24 ms drag wait budget
 OK Revisiting leading strip separates successive motions
 OK Large first piece allows a late title bar
+OK Smooth drag prefetch during pixel transfer
 OK Drag fixture switches to push
 OK Four split window moves, mixed frames 0, publications 5 including initial image
 OK Back-to-back partial moves never combine different positions
@@ -187,6 +209,7 @@ OK Hold last image on empty or size-only update
 OK Resume incremental updates when push ends
 OK Pull prefetch restored
 OK Post-push display preserves new desktop pixels
+OK Clear session metrics on disconnect continuous
 OK Negotiation 003.008
 OK Selected password type
 OK VNC authentication fixture
@@ -200,6 +223,8 @@ OK Odd-width RGB565 frame
 OK RGB565 partial update
 OK Live throughput counter and default pull mode
 OK UI catches up after 60 updates without losing changed or unchanged pixels
+OK Retained drag statistics available after mouse release
+OK Clear session metrics on disconnect smooth
 OK Negotiation 003.008
 OK Selected password type
 OK VNC authentication fixture
@@ -208,4 +233,18 @@ OK Requested BGR32
 OK Legacy encoding list
 OK Initial frame request
 OK WPF mode compatible
-PASS 210 checks
+OK Clear session metrics on disconnect compatible
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Share existing session
+OK BGR233 true color negotiated
+OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
+OK Initial frame request
+OK Economy prefetch before payload
+OK WPF mode economy
+OK WPF BGR233 primary colors
+OK Odd-width BGR233 Zlib frame
+OK Indexed8 partial CopyRect
+OK Clear session metrics on disconnect economy
+PASS 249 checks

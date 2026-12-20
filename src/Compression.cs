@@ -100,12 +100,12 @@ namespace MacVNC
 
         void DecodeTile(Wire wire, int x, int y, int w, int h)
         {
-            int mode = wire.Byte(), colors = mode & 127, bpp = Bpp, cp = bpp == 4 ? 3 : 2;
+            int mode = wire.Byte(), colors = mode & 127, bpp = Bpp, cp = bpp == 4 ? 3 : bpp;
             byte[] dst = Pixels;
             int stride = Width * bpp;
             if (mode == 0)
             {
-                if (bpp == 2) { Raw(wire, x, y, w, h); return; }
+                if (bpp != 4) { Raw(wire, x, y, w, h); return; }
                 byte[] src = rowData;
                 int rowBytes = w * 3;
                 int destRow = Offset(x, y);
@@ -161,7 +161,7 @@ namespace MacVNC
                     for (int j = 0; j < h; ++j, destRow += stride)
                     {
                         int packed = 0, dest = destRow;
-                        for (int i = 0; i < w; ++i, dest += 2)
+                        for (int i = 0; i < w; ++i, dest += bpp)
                         {
                             int shift = (i * bits) & 7;
                             if (shift == 0) packed = wire.Byte();
@@ -169,7 +169,7 @@ namespace MacVNC
                             if (index >= colors) throw new InvalidDataException("无效的 ZRLE 颜色索引。");
                             int p = index << 2;
                             dst[dest] = pal[p];
-                            dst[dest + 1] = pal[p + 1];
+                            if (bpp == 2) dst[dest + 1] = pal[p + 1];
                         }
                     }
                 }
@@ -218,6 +218,10 @@ namespace MacVNC
                                 dst[d] = c0; dst[d + 1] = c1; dst[d + 2] = c2; dst[d + 3] = 0;
                             }
                         }
+                        else if (bpp == 1)
+                        {
+                            for (int d = start; d < rowEnd; ++d) dst[d] = c0;
+                        }
                         else
                         {
                             for (int d = start; d < rowEnd; d += 2)
@@ -240,6 +244,10 @@ namespace MacVNC
                         {
                             dst[d] = c0; dst[d + 1] = c1; dst[d + 2] = c2; dst[d + 3] = 0;
                         }
+                    }
+                    else if (bpp == 1)
+                    {
+                        for (int d = dest; d < end; ++d) dst[d] = c0;
                     }
                     else
                     {

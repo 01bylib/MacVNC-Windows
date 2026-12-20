@@ -323,7 +323,7 @@
           <Grid Margin="0,18,0,0">
             <CheckBox x:Name="Remember" HorizontalAlignment="Left" Content="保存设备地址" ToolTip="连接成功后保存地址和端口，不保存密码"/>
             <ComboBox x:Name="Quality" SelectedIndex="1" Width="106" HorizontalAlignment="Center" Margin="20,0,0,0"
-                      AutomationProperties.Name="画面模式" ToolTip="连接前选择画面模式。默认流畅（16 位色），需要全彩时可选均衡，画面异常时可选兼容。">
+                      AutomationProperties.Name="画面模式" ToolTip="默认流畅（16 位）。带宽有限可试省流（256 色），需要全彩时选均衡。">
               <ComboBox.Template>
                 <ControlTemplate TargetType="ComboBox">
                   <Grid>
@@ -378,6 +378,7 @@
               <ComboBoxItem Content="均衡" Tag="保留全彩，优先使用无损压缩"/>
               <ComboBoxItem Content="流畅" Tag="16 位色，降低传输量，适合较慢网络"/>
               <ComboBoxItem Content="兼容" Tag="沿用旧版编码，画面异常时使用"/>
+              <ComboBoxItem Content="省流" Tag="256 色，适合低带宽，颜色较粗"/>
             </ComboBox>
             <CheckBox x:Name="ReadOnly" HorizontalAlignment="Right" Style="{StaticResource Toggle}" Content="仅查看" ToolTip="不向 Mac 发送键盘和鼠标操作"/>
           </Grid>
@@ -466,7 +467,8 @@
           <Ellipse Width="8" Height="8" Fill="{StaticResource Mint}" HorizontalAlignment="Left"/>
           <StackPanel Margin="18,0,0,0" VerticalAlignment="Center">
             <TextBlock x:Name="Remote" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-            <TextBlock x:Name="Resolution" FontSize="12" Margin="0,2,0,0" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="Resolution" FontSize="12" Margin="0,2,0,0" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"
+                       ToolTipService.InitialShowDelay="200" ToolTipService.ShowDuration="30000"/>
           </StackPanel>
         </Grid>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

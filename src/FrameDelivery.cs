@@ -50,6 +50,88 @@ namespace MacVNC
         }
     }
 
+    // Only geometry is retained. Compare coverage relative to the motion's
+    // bounds: a translated window can arrive in a different order on each pass.
+    internal sealed class DragPattern
+    {
+        Int32Rect[] previous = new Int32Rect[16], current = new Int32Rect[16];
+        int length, used, repeats;
+        bool matches;
+        Int32Rect bounds, priorBounds;
+
+        public void Reset() { length = used = repeats = 0; }
+
+        public static bool SameRegion(Int32Rect region, int x, int y, int w, int h)
+        {
+            int dx = Math.Min(x+w, region.X+region.Width) - Math.Max(x, region.X);
+            int dy = Math.Min(y+h, region.Y+region.Height) - Math.Max(y, region.Y);
+            return dx > 0 && dy > 0 && 3L*dx*dy >= 2L*Math.Max((long)w*h, (long)region.Width*region.Height);
+        }
+
+        public bool Revisits(int x, int y, int w, int h)
+        {
+            for (int i = 0; i < Math.Min(used,current.Length); i++)
+                if (SameRegion(current[i],x,y,w,h)) return true;
+            return false;
+        }
+
+        static bool Similar(int a, int b)
+        {
+            return Math.Abs(a-b) <= Math.Max(16, Math.Max(a,b) / 4);
+        }
+
+        bool SameLayout()
+        {
+            if (length != used || !Similar(bounds.Width,priorBounds.Width) ||
+                !Similar(bounds.Height,priorBounds.Height)) return false;
+            int taken = 0;
+            for (int i = 0; i < used; ++i)
+            {
+                var rect = current[i];
+                int j;
+                for (j = 0; j < length; ++j)
+                {
+                    if ((taken & (1 << j)) != 0) continue;
+                    var old = previous[j];
+                    if (Similar(rect.Width,old.Width) && Similar(rect.Height,old.Height) &&
+                        Math.Abs((rect.X-bounds.X) - (old.X-priorBounds.X)) <= Math.Max(16,old.Width/5) &&
+                        Math.Abs((rect.Y-bounds.Y) - (old.Y-priorBounds.Y)) <= Math.Max(16,old.Height/5))
+                        break;
+                }
+                if (j == length) return false;
+                taken |= 1 << j;
+            }
+            return true;
+        }
+
+        public bool Observe(Int32Rect rect)
+        {
+            if (used >= current.Length) { used++; return false; }
+            if (used == 0) bounds = rect;
+            else
+            {
+                int left = Math.Min(bounds.X,rect.X), top = Math.Min(bounds.Y,rect.Y);
+                bounds = new Int32Rect(left,top,Math.Max(bounds.X+bounds.Width,rect.X+rect.Width)-left,
+                    Math.Max(bounds.Y+bounds.Height,rect.Y+rect.Height)-top);
+            }
+            current[used++] = rect;
+            matches = SameLayout();
+            return matches && repeats >= (length == 1 ? 3 : 2);
+        }
+
+        public void Finish()
+        {
+            if (used == 0 || used > current.Length) { Reset(); return; }
+            repeats = matches && used == length ? Math.Min(3, repeats+1) : 1;
+            var swap = previous;
+            previous = current;
+            current = swap;
+            length = used;
+            priorBounds = bounds;
+            used = 0;
+        }
+    }
+
     // One motion can arrive as several RFB updates. Keep the reader's dirty list
     // open across short gaps, including intervening cursor, bell and empty messages.
     internal sealed class UpdateBatch
@@ -57,20 +139,41 @@ namespace MacVNC
         readonly long frequency;
         int count;
         bool drag, complete;
-        long started, lastPixel;
+        long started, lastPixel, waited;
+        readonly DragPattern pattern;
+        int gesture;
+        public long Waited { get { return waited; } }
         Int32Rect first;
         public long WaitUntil { get; private set; }
         public bool Pending { get { return count > 0; } }
 
-        public UpdateBatch(long ticksPerSecond) { frequency = ticksPerSecond; }
+        public UpdateBatch(long ticksPerSecond, bool adaptive = false)
+        {
+            frequency = ticksPerSecond;
+            if (adaptive) pattern = new DragPattern();
+        }
         long Ms(int ms) { return frequency * ms / 1000; }
-        public void Clear() { count = 0; WaitUntil = 0; }
+
+        public void Clear()
+        {
+            if (pattern != null) pattern.Finish();
+            count = 0;
+            WaitUntil = 0;
+        }
+
+        public void Reset()
+        {
+            Clear();
+            if (pattern != null) pattern.Reset();
+        }
 
         public bool CanContinue(long now, bool dragging)
         {
             if (drag != dragging || complete) return false;
-            return drag ? count < 32 && now - started < Ms(24)
-                        : count < 8 && now - started < Ms(4);
+            if (!drag) return count < 8 && now - started < Ms(4);
+            // A large body can itself take longer than 24 ms in flight. Do not
+            // split the picture there when its next band is already arriving.
+            return count < 32 && now - started < Ms(pattern != null ? 80 : 24);
         }
 
         // A repeat of the leading band, even for a single-strip motion, usually starts
@@ -78,17 +181,19 @@ namespace MacVNC
         public bool StartsNextPass(int x, int y, int w, int h)
         {
             if (!drag || !Pending || first.IsEmpty) return false;
-            int dx = Math.Min(x + w, first.X + first.Width) - Math.Max(x, first.X);
-            int dy = Math.Min(y + h, first.Y + first.Height) - Math.Max(y, first.Y);
-            return dx > 0 && dy > 0 &&
-                3L * dx * dy >= 2L * Math.Max((long)w*h, (long)first.Width*first.Height);
+            return pattern != null ? pattern.Revisits(x,y,w,h) : DragPattern.SameRegion(first,x,y,w,h);
         }
 
-        public void Add(long now, bool dragging, int x, int y, int w, int h, bool coversScreen)
+        public void Add(long now, bool dragging, int x, int y, int w, int h, bool coversScreen,
+            long headerAt = 0, int gestureId = 0)
         {
             if (count++ == 0)
             {
+                if (pattern != null && (gesture != gestureId || now - lastPixel > Ms(160)))
+                    pattern.Reset();
+                gesture = gestureId;
                 started = lastPixel = now;
+                waited = 0;
                 drag = dragging;
                 first = Int32Rect.Empty;
             }
@@ -97,7 +202,8 @@ namespace MacVNC
             int span = Math.Max(w, h);
             if (span < 160) return; // Tiny damage alone does not warrant a wait.
             long quiet;
-            if (first.IsEmpty)
+            bool leading = first.IsEmpty;
+            if (leading)
             {
                 first = new Int32Rect(x, y, w, h);
                 // A narrow leading strip is more likely to need a companion.
@@ -109,8 +215,23 @@ namespace MacVNC
                 // Allow further pieces, but never restart the overall budget.
                 quiet = Math.Min(Ms(16), Math.Max(Ms(8), now - lastPixel + Ms(2)));
             }
+            if (pattern == null)
+            {
+                WaitUntil = Math.Min(started + Ms(24), now + quiet);
+            }
+            else
+            {
+                // Spend the 24 ms budget only on gaps before the next header,
+                // not on receiving/decoding the pixels of a continuing motion.
+                long gap = Math.Max(0, headerAt - lastPixel);
+                waited += Math.Min(gap, Math.Max(0, WaitUntil - lastPixel));
+                if (!leading) quiet = Math.Min(Ms(16), Math.Max(Ms(12), gap + Ms(3)));
+                bool likelyDone = pattern.Observe(new Int32Rect(x,y,w,h));
+                long remaining = Math.Max(0, Ms(24) - waited);
+                // Buffered continuations are still decoded before delivery.
+                WaitUntil = likelyDone ? 0 : Math.Min(started + Ms(80), now + Math.Min(remaining, quiet));
+            }
             lastPixel = now;
-            WaitUntil = Math.Min(started + Ms(24), now + quiet);
         }
     }
 

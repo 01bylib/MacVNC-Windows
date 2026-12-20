@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("MacVNC")]
 [assembly: AssemblyDescription("Windows 远程桌面客户端")]
-[assembly: AssemblyVersion("0.4.1.0")]
+[assembly: AssemblyVersion("0.4.2.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacVNC
@@ -65,7 +65,7 @@ namespace MacVNC
 
         public Shell(string path)
         {
-            Title = "MacVNC 0.4.1";
+            Title = "MacVNC 0.4.2";
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = Math.Min(1060, SystemParameters.WorkArea.Width);
             Height = Math.Min(704, SystemParameters.WorkArea.Height);

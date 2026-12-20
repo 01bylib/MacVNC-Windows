@@ -10,6 +10,22 @@ using System.Diagnostics;
 
 namespace MacVNC
 {
+    internal static class Bgr233
+    {
+        public static Color ColorAt(int pixel)
+        {
+            return Color.FromRgb((byte)((pixel & 7) * 255 / 7),
+                (byte)(((pixel >> 3) & 7) * 255 / 7), (byte)((pixel >> 6) * 85));
+        }
+
+        public static BitmapPalette Palette()
+        {
+            var colors = new Color[256];
+            for (int i = 0; i < colors.Length; i++) colors[i] = ColorAt(i);
+            return new BitmapPalette(colors);
+        }
+    }
+
     internal sealed partial class Shell
     {
         readonly Dictionary<Key, uint> down = new Dictionary<Key, uint>();
@@ -22,6 +38,9 @@ namespace MacVNC
         byte buttons;
         int lastX, lastY, pressX, pressY;
         bool draggingWindow;
+        long dragStart, dragBytes, dragUpdates, dragReceive, dragWait, dragPrevious, dragLongest;
+        int dragPresented;
+        string lastDrag;
         readonly PointerThrottle pointerThrottle = new PointerThrottle(Stopwatch.Frequency, 12);
         DispatcherTimer moveFlushTimer;
         Cursor remoteCursor;
@@ -68,12 +87,12 @@ namespace MacVNC
                 if ((buttons & 1) != 0 && !draggingWindow &&
                     Math.Abs(lastX - pressX) + Math.Abs(lastY - pressY) >= 8)
                 {
-                    draggingWindow = true;
-                    session.SetDragging(true);
+                    BeginDrag();
                 }
-                int intervalMs = buttons != 0
-                    ? Math.Max(16, Math.Min(50, session.LastUpdateMs / 2))
-                    : 12;
+                // Keep the newest drag coordinates available to a pipelined request.
+                // A slow previous pixel transfer must not stall fresh pointer input.
+                int intervalMs = buttons == 0 ? 12 : session.LowLatency ? 8 :
+                    Math.Max(16, Math.Min(50, session.LastUpdateMs / 2));
                 long delay;
                 if (pointerThrottle.Move(Stopwatch.GetTimestamp(), lastX, lastY, buttons, out delay, intervalMs))
                 {
@@ -126,6 +145,40 @@ namespace MacVNC
             screen.Focus();
         }
 
+        internal void BeginDrag()
+        {
+            draggingWindow = true;
+            dragPrevious = dragStart = Stopwatch.GetTimestamp();
+            dragPresented = 0;
+            dragLongest = 0;
+            dragBytes = session.ReceivedBytes;
+            dragUpdates = session.DecodedUpdates;
+            dragReceive = session.ReceiveTicks;
+            dragWait = session.WaitTicks;
+            session.SetDragging(true);
+        }
+
+        internal void FinishDrag(bool cleanup)
+        {
+            draggingWindow = false;
+            if (session == null) return;
+            session.SetDragging(false, cleanup);
+            double seconds = (Stopwatch.GetTimestamp() - dragStart) / (double)Stopwatch.Frequency;
+            if (seconds < .5) return;
+            double millis = 1000.0 / Stopwatch.Frequency;
+            long updates = session.DecodedUpdates - dragUpdates;
+            double rate = Math.Max(0, session.ReceivedBytes - dragBytes) / seconds / 1048576;
+            double transfer = (session.ReceiveTicks - dragReceive) * millis / Math.Max(1L, updates);
+            double wait = (session.WaitTicks - dragWait) * millis / seconds;
+            // Only aggregate timing and throughput stay in this window. No input,
+            // screen contents, endpoint or credentials are written to a log.
+            lastDrag = "\n\n上次拖动 " + seconds.ToString("0.0") + " 秒  ·  " +
+                (dragPresented / seconds).ToString("0.0") + " FPS  ·  " + rate.ToString("0.0") + " MiB/s" +
+                "\n收到 " + (updates / seconds).ToString("0.0") + " 次更新/秒  ·  接收和解码 " +
+                transfer.ToString("0.0") + " ms/次\n等待分块 " + wait.ToString("0") + " ms/秒  ·  最长画面间隔 " +
+                (dragPresented == 0 ? "无更新" : (dragLongest * millis).ToString("0") + " ms");
+        }
+
         void UpdateStats()
         {
             if (session == null || bitmap == null) return;
@@ -133,7 +186,8 @@ namespace MacVNC
             long received = session.ReceivedBytes, updates = session.DecodedUpdates;
             double speed = (received - lastBytes) / seconds / 1048576;
             string rate = speed < 1 ? (speed * 1024).ToString("0") + " KiB/s" : speed.ToString("0.0") + " MiB/s";
-            string format = session.Mode == DisplayMode.Smooth ? "流畅" :
+            string format = session.Mode == DisplayMode.Economy ? "省流" :
+                session.Mode == DisplayMode.Smooth ? "流畅" :
                 session.Mode == DisplayMode.Compatible ? "兼容" : "均衡";
             string size = bitmap.PixelWidth + " × " + bitmap.PixelHeight;
             string fps = (presented / seconds).ToString("0") + "/" + FrameClock.Rate + " FPS";
@@ -145,7 +199,7 @@ namespace MacVNC
                 "\n解码 " + ((updates - lastUpdates) / seconds).ToString("0.0") + " 次/秒  ·  单次约 " +
                 session.LastUpdateMs + " ms  ·  接收 " + rate +
                 "\n界面提交 " + (presented / seconds).ToString("0.0") + " FPS  ·  目标 " + FrameClock.Rate +
-                " FPS\n仅统计有更新的画面，静止时可降至 0。";
+                " FPS\n仅统计有更新的画面，静止时可降至 0。" + lastDrag;
             lastUpdates = updates;
             lastBytes = received;
             presented = 0;
@@ -159,10 +213,10 @@ namespace MacVNC
 
         internal bool TryDisplayFrame(Framebuffer f)
         {
-            var format = f.Bpp == 2 ? PixelFormats.Bgr565 : PixelFormats.Bgr32;
+            var format = f.Bpp == 1 ? PixelFormats.Indexed8 : f.Bpp == 2 ? PixelFormats.Bgr565 : PixelFormats.Bgr32;
             if (bitmap == null || bitmap.PixelWidth != f.Width || bitmap.PixelHeight != f.Height || bitmap.Format != format)
             {
-                bitmap = new WriteableBitmap(f.Width, f.Height, 96, 96, format, null);
+                bitmap = new WriteableBitmap(f.Width, f.Height, 96, 96, format, f.Bpp == 1 ? Bgr233.Palette() : null);
                 screen.Source = bitmap;
                 LabelText("Resolution", f.Width + " × " + f.Height + "  ·  目标 " + FrameClock.Rate + " FPS");
                 StretchScreen();
@@ -176,6 +230,13 @@ namespace MacVNC
                     bitmap.WritePixels(region, f.Pixels, f.Width * f.Bpp, region.X, region.Y);
                 }
                 presented++;
+                if (draggingWindow)
+                {
+                    long now = Stopwatch.GetTimestamp();
+                    dragLongest = Math.Max(dragLongest, now - dragPrevious);
+                    dragPrevious = now;
+                    dragPresented++;
+                }
                 return true;
             }
             finally { bitmap.Unlock(); }
@@ -221,6 +282,7 @@ namespace MacVNC
             pointerThrottle.Reset();
             Get<TextBlock>("Resolution").ToolTip = null;
             ReleaseInput();
+            lastDrag = null;
             ClearRemoteCursor();
             if (fullscreen) Fullscreen();
             screen.Source = null;
@@ -300,11 +362,7 @@ namespace MacVNC
             session.Pointer(lastX, lastY, buttons);
             if (buttons == 0)
             {
-                if (draggingWindow)
-                {
-                    draggingWindow = false;
-                    session.SetDragging(false, true);
-                }
+                if (draggingWindow) FinishDrag(true);
                 screen.ReleaseMouseCapture();
             }
             e.Handled = true;
@@ -315,11 +373,7 @@ namespace MacVNC
             moveFlushTimer.Stop();
             FlushPendingMove(true);
             pointerThrottle.Reset();
-            if (draggingWindow)
-            {
-                draggingWindow = false;
-                if (session != null) session.SetDragging(false, false);
-            }
+            if (draggingWindow) FinishDrag(false);
             if (session != null)
             {
                 foreach (uint symbol in down.Values) session.Key(symbol, false);

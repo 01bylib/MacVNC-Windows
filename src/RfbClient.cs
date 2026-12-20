@@ -9,7 +9,7 @@ using System.Threading;
 
 namespace MacVNC
 {
-    internal enum DisplayMode { Balanced, Smooth, Compatible }
+    internal enum DisplayMode { Balanced, Smooth, Compatible, Economy }
 
     // One reader/decoder, one ordered writer. No network operations on the UI thread.
     internal sealed class RfbClient : IDisposable
@@ -19,11 +19,14 @@ namespace MacVNC
         readonly Outbox output = new Outbox();
         public readonly FrameMailbox Frames = new FrameMailbox();
         public readonly DisplayMode Mode;
+        public bool LowLatency { get { return Mode == DisplayMode.Smooth || Mode == DisplayMode.Economy; } }
         public long ReceivedBytes { get { return input == null ? 0L : input.BytesRead; } }
         public volatile string LastEncoding = "";
         volatile int lastUpdateMs;
         public int LastUpdateMs { get { return lastUpdateMs; } }
-        long decoded;
+        long decoded, receiveTicks, waitTicks;
+        public long ReceiveTicks { get { return Interlocked.Read(ref receiveTicks); } }
+        public long WaitTicks { get { return Interlocked.Read(ref waitTicks); } }
         public long DecodedUpdates { get { return Interlocked.Read(ref decoded); } }
         bool continuousOffered;
         volatile bool continuous;
@@ -31,6 +34,7 @@ namespace MacVNC
         volatile bool hasRemoteCursor;
         public bool HasRemoteCursor { get { return hasRemoteCursor; } }
         volatile bool dragging;
+        volatile int dragGesture;
         bool cleanupArmed, dragBoundsValid;
         int dragX1, dragY1, dragX2, dragY2;
         Timer cleanupTimer;
@@ -69,13 +73,19 @@ namespace MacVNC
                 new Thread(WriteLoop) { IsBackground = true, Name = "VNC writer" }.Start();
                 Request(false);
                 bool received = false;
-                var batch = new UpdateBatch(Stopwatch.Frequency);
+                var batch = new UpdateBatch(Stopwatch.Frequency, LowLatency);
                 Func<bool> stopWaiting = () => closed || !dragging;
                 while (!closed)
                 {
-                    if (batch.Pending && (!batch.CanContinue(Stopwatch.GetTimestamp(), dragging) ||
-                        !input.WaitForDataUntil(batch.WaitUntil, stopWaiting)))
-                        FlushFrame(batch);
+                    if (batch.Pending)
+                    {
+                        long before = Stopwatch.GetTimestamp();
+                        bool more = batch.CanContinue(before, dragging) &&
+                            input.WaitForDataUntil(batch.WaitUntil, stopWaiting);
+                        if (batch.WaitUntil > before)
+                            Interlocked.Add(ref waitTicks, Stopwatch.GetTimestamp() - before);
+                        if (!more) FlushFrame(batch);
+                    }
                     switch (input.Byte())
                     {
                         case 0:
@@ -195,11 +205,14 @@ namespace MacVNC
                 : mac ? "Mac 账户验证失败，请核对用户名、登录密码和屏幕共享的允许访问列表。"
                       : "验证失败，请检查 VNC 专用密码。");
             Write(new byte[] { 1 }); // Shared session
-            frame = new Framebuffer(input.U16(), input.U16(), Mode == DisplayMode.Smooth ? 2 : 4);
+            frame = new Framebuffer(input.U16(), input.U16(),
+                Mode == DisplayMode.Economy ? 1 : Mode == DisplayMode.Smooth ? 2 : 4);
             input.Take(16);
             input.SkipText();
-            // Both little-endian formats map directly to WPF, including CopyRect and Hextile.
-            Write(frame.Bpp == 2
+            // BGR233 is true colour on the wire. Use its byte as a local WPF palette index.
+            Write(frame.Bpp == 1
+                ? new byte[] { 0,0,0,0, 8,8,0,1, 0,7,0,7,0,3, 0,3,6, 0,0,0 }
+                : frame.Bpp == 2
                 ? new byte[] { 0,0,0,0, 16,16,0,1, 0,31,0,63,0,31, 11,5,0, 0,0,0 }
                 : new byte[] { 0,0,0,0, 32,24,0,1, 0,255,0,255,0,255, 16,8,0, 0,0,0 });
             Write(Mode == DisplayMode.Compatible
@@ -229,7 +242,9 @@ namespace MacVNC
             int count = input.U16();
             long start = Stopwatch.GetTimestamp();
             bool requested = continuous;
-            bool allowPrefetch = Mode != DisplayMode.Compatible && !dragging && lastUpdateMs < 20;
+            bool allowPrefetch = LowLatency ||
+                (Mode == DisplayMode.Balanced && !dragging && lastUpdateMs < 20);
+            long firstHeader = 0;
             bool hasPixels = false;
             int minX = int.MaxValue, minY = int.MaxValue, maxX = 0, maxY = 0;
             for (int i = 0; i < count; i++)
@@ -239,7 +254,7 @@ namespace MacVNC
                 {
                     if (i != count - 1) throw new InvalidDataException("远端尺寸更新顺序无效。");
                     if (!batch.Pending && !hasPixels) Frames.BeforeDecode(frame);
-                    batch.Clear();
+                    batch.Reset();
                     frame.Resize(w, h);
                     ResetDragTracking();
                     if (continuous) EnableContinuous();
@@ -258,8 +273,8 @@ namespace MacVNC
                 }
                 if (Mode == DisplayMode.Compatible && (encoding == 6 || encoding == 16))
                     throw new InvalidDataException("远端使用了未协商的编码。");
-                // Pipeline one incremental request only when idle/fast; during drags or slow
-                // transfers wait until decode completes so the server coalesces split layers.
+                // Smooth overlaps one incremental request with the current payload,
+                // even while dragging. No extra polls when server push is active.
                 if (!requested && allowPrefetch)
                 {
                     Request(true);
@@ -267,6 +282,7 @@ namespace MacVNC
                 }
                 if (!hasPixels)
                 {
+                    firstHeader = Stopwatch.GetTimestamp();
                     if (batch.StartsNextPass(x, y, w, h)) FlushFrame(batch);
                     if (!batch.Pending)
                     {
@@ -287,11 +303,13 @@ namespace MacVNC
             if (!requested) Request(true);
             if (hasPixels)
             {
-                int elapsedMs = (int)Math.Min(10000L, (Stopwatch.GetTimestamp() - start) * 1000L / Stopwatch.Frequency);
-                lastUpdateMs = elapsedMs;
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                Interlocked.Add(ref receiveTicks, elapsed);
+                lastUpdateMs = (int)Math.Min(10000L, elapsed * 1000L / Stopwatch.Frequency);
                 bool full = frame.Changes.Count == 1 && frame.Changes[0].Width == frame.Width &&
                     frame.Changes[0].Height == frame.Height;
-                batch.Add(Stopwatch.GetTimestamp(), dragging, minX, minY, maxX - minX, maxY - minY, full);
+                batch.Add(Stopwatch.GetTimestamp(), dragging, minX, minY, maxX - minX, maxY - minY,
+                    full, firstHeader, dragGesture);
                 RecordDragRegion(minX, minY, maxX, maxY);
             }
             return hasPixels;
@@ -338,6 +356,7 @@ namespace MacVNC
             {
                 if (active)
                 {
+                    dragGesture++;
                     dragging = true;
                     cleanupArmed = false;
                     dragBoundsValid = false;

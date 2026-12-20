@@ -69,6 +69,14 @@ namespace MacVNC
                             bgra[d + 2] = Pixels[s + 2];
                             bgra[d + 3] = 255;
                         }
+                        else if (Bpp == 1)
+                        {
+                            var color = Bgr233.ColorAt(Pixels[s]);
+                            bgra[d] = color.B;
+                            bgra[d + 1] = color.G;
+                            bgra[d + 2] = color.R;
+                            bgra[d + 3] = 255;
+                        }
                         else
                         {
                             int v = Pixels[s] | (Pixels[s + 1] << 8);

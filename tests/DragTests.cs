@@ -65,6 +65,53 @@ namespace MacVNC
                 "Large first piece allows a late title bar");
         }
 
+        static void CheckAdaptiveBatch()
+        {
+            var batch = new UpdateBatch(1000,true);
+            for (int move = 0; move < 3; move++)
+            {
+                int t = move * 48, x = 5*move;
+                batch.Add(t,true,x,0,600,80,false,t,1);
+                batch.Add(t+28,true,x,80,600,300,false,t+6,1);
+                Check(batch.CanContinue(t+28,true) && batch.WaitUntil > t+28 && batch.Waited == 6,
+                    "Body transfer does not spend the drag wait budget " + move);
+                batch.Add(t+36,true,x,380,600,80,false,t+32,1);
+                Check((batch.WaitUntil == 0) == (move == 2), "Learn translated three-piece pass " + move);
+                batch.Clear();
+            }
+            batch.Add(144,true,15,0,600,80,false,144,1);
+            batch.Add(170,true,15,80,600,300,false,148,1);
+            batch.Add(178,true,15,380,600,250,false,173,1);
+            Check(batch.WaitUntil > 178 && !batch.CanContinue(224,true), "Changed final shape cancels prediction and bounds pass");
+            batch.Clear();
+            for (int i=0; i<4; ++i)
+            {
+                batch.Add(260+32*i,true,0,0,640,440,false,260+32*i,2);
+                if (i==3) Check(batch.WaitUntil == 0, "Stable single rectangle avoids holding finished image");
+                batch.Clear();
+            }
+            batch.Add(400,true,0,0,640,440,false,400,3);
+            Check(batch.WaitUntil > 400, "New drag cannot inherit the last motion's prediction");
+            batch.Reset();
+            for (int i=0; i<3; i++)
+            {
+                int t = i*65, width = i==1 ? 960 : 1280;
+                batch.Add(t,true,0,160,width,480,false,t,4);
+                batch.Add(t+9,true,0,0,width,160,false,t+2,4);
+                Check(batch.StartsNextPass(5,0,width,160), "A returning non-leading strip starts a new pass " + i);
+                batch.Add(t+24,true,0,640,width,160,false,t+16,4);
+                batch.Clear();
+            }
+            batch.Add(200,true,8,0,1280,160,false,200,4);
+            batch.Add(230,true,8,160,1280,480,false,206,4);
+            Check(batch.WaitUntil > 230, "Missing lower strip cannot finish a reordered drag");
+            batch.Add(240,true,8,640,1280,160,false,232,4);
+            Check(batch.WaitUntil == 0, "Reordered regions finish immediately once coverage matches");
+            batch.Reset();
+            batch.Add(245,true,8,0,1280,160,false,245,4);
+            Check(batch.WaitUntil > 245, "Resize drops the previous window layout");
+        }
+
         static void CheckDragSeams()
         {
             CheckBatchLimits();
@@ -131,8 +178,17 @@ namespace MacVNC
                             var parts = move % 2 == 0 ? new [] { top,body,bottom } : new [] { body,bottom,top };
                             for (int i = 0; i < parts.Length; ++i)
                             {
-                                Send(stream,parts[i]);
-                                if (!push) wire.Take(10);
+                                if (move == 0 && i == 0)
+                                {
+                                    stream.Write(parts[i],0,16);
+                                    Expect(wire, new byte[]{3,1,0,0,0,0,2,128,1,192}, "Smooth drag prefetch during pixel transfer");
+                                    stream.Write(parts[i],16,parts[i].Length-16);
+                                }
+                                else
+                                {
+                                    Send(stream,parts[i]);
+                                    if (!push) wire.Take(10);
+                                }
                                 if (i == 0 && move % 2 == 1) Send(stream,2); // Bell is not a picture boundary.
                                 if (i < 2) DragGap(gap);
                             }

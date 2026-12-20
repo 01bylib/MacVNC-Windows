@@ -79,7 +79,10 @@ namespace MacVNC
                 Reject<InvalidDataException>(() => f.Decode(Data(Packet("eJxiZGJmYWVj5wAAAAD//w==")),6,0,0,1,1), "Extra inflated data");
             using (var f = new Framebuffer(1,1))
                 Reject<InvalidDataException>(() => f.Decode(Data(127,255,255,255),6,0,0,1,1), "Bound compressed bytes");
+            CheckHextileSpans(1);
             CheckHextileSpans(2);
+            CheckEconomy();
+            CheckAdaptiveBatch();
             CheckHextileSpans(4);
             CheckMailbox();
             CheckMotion();
@@ -91,6 +94,27 @@ namespace MacVNC
             CheckMode("continuous",0);
             CheckMode("smooth",1);
             CheckMode("compatible",2);
+            CheckMode("economy",3);
+        }
+
+        static void CheckEconomy()
+        {
+            // Independent zlib fixtures for 3x2 ZRLE tiles.
+            string[] packets = { "eJxiYLc4wPDfHgAAAP//", "eJxiYrdwWAAAAAD//w==",
+                "eJxq+M/CzgAAAAD//w==", "eJxqYrdoYG5kBAAAAP//" };
+            byte[][] expected = { new byte[] {7,56,192,0,255,63}, new byte[] {7,56,7,56,7,56},
+                new byte[] {255,255,255,255,255,7}, new byte[] {7,7,7,7,56,56} };
+            for (int i=0; i<packets.Length; ++i)
+            using (var f = new Framebuffer(3,2,1))
+            {
+                f.Decode(Data(Packet(packets[i])),16,0,0,3,2);
+                Check(BitConverter.ToString(f.Pixels) == BitConverter.ToString(expected[i]), "BGR233 ZRLE tile " + i);
+            }
+            var cursor = RemoteCursor.Read(Data(7,56,192,224),0,0,3,1,1);
+            bool owned;
+            var native = cursor.CreateWpfCursor(out owned);
+            Check(owned && native != null, "BGR233 native cursor");
+            if (owned) native.Dispose();
         }
 
         static void CheckHextileSpans(int bpp)
@@ -414,14 +438,28 @@ namespace MacVNC
                     PumpUntil(() => shell.Get<Image>("Screen").Source != null ||
                         shell.Get<StackPanel>("Form").Visibility == Visibility.Visible);
                     var image = (BitmapSource)shell.Get<Image>("Screen").Source;
-                    Check(image != null && image.Format == (index == 1 ? PixelFormats.Bgr565 : PixelFormats.Bgr32),
+                    Check(image != null && image.Format == (index == 3 ? PixelFormats.Indexed8 :
+                        index == 1 ? PixelFormats.Bgr565 : PixelFormats.Bgr32),
                         "WPF mode " + mode);
                     if (index == 0) CheckPush(stream, wire, image);
+                    if (index == 3)
+                    {
+                        var colors = image.Palette.Colors;
+                        Check(colors.Count == 256 && colors[7] == Colors.Red && colors[56] == Colors.Lime &&
+                            colors[192] == Colors.Blue && colors[255] == Colors.White, "WPF BGR233 primary colors");
+                        var bytes = new byte[6];
+                        image.CopyPixels(bytes,3,0);
+                        Check(bytes[0] == 7 && bytes[3] == 0 && bytes[5] == 63, "Odd-width BGR233 Zlib frame");
+                        Send(stream,0,0,0,1, 0,1,0,1,0,2,0,1, 0,0,0,1, 0,0,0,0);
+                        PumpUntil(() => { image.CopyPixels(bytes,3,0); return bytes[4] == 7; });
+                        Check(bytes[5] == 56 && bytes[2] == 192 && bytes[3] == 0, "Indexed8 partial CopyRect");
+                    }
                     if (index == 1)
                     {
                         byte[] bytes = new byte[12];
                         image.CopyPixels(bytes,6,0);
                         Check(bytes[1]==248 && bytes[4]==31, "Odd-width RGB565 frame");
+                        shell.BeginDrag();
                         Send(stream,0,0,0,1, 0,1,0,1,0,1,0,1, 0,0,0,6);
                         Send(stream,Packet("kmcAAAAA//8="));
                         PumpUntil(() => { image.CopyPixels(bytes,6,0); return bytes[8]==31; });
@@ -440,8 +478,13 @@ namespace MacVNC
                         PumpUntil(() => { image.CopyPixels(bytes,6,0); return bytes[4] == 59; });
                         Check(bytes[0] == 57 && bytes[2] == 58 && bytes[8] == 31 && bytes[10] == 255,
                             "UI catches up after 60 updates without losing changed or unchanged pixels");
+                        shell.FinishDrag(false);
+                        PumpUntil(() => status.ToolTip != null && status.ToolTip.ToString().Contains("上次拖动"));
+                        Check(status.ToolTip.ToString().Contains("等待分块") && status.ToolTip.ToString().Contains("最长画面间隔"),
+                            "Retained drag statistics available after mouse release");
                     }
                     Click("Disconnect");
+                    Check(shell.Get<TextBlock>("Resolution").ToolTip == null, "Clear session metrics on disconnect " + mode);
                 }
             }
             finally { listener.Stop(); }

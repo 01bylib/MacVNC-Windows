@@ -128,7 +128,8 @@ namespace MacVNC
 
         public Framebuffer(int w, int h, int bytesPerPixel = 4)
         {
-            if (bytesPerPixel != 2 && bytesPerPixel != 4) throw new ArgumentOutOfRangeException("bytesPerPixel");
+            if (bytesPerPixel != 1 && bytesPerPixel != 2 && bytesPerPixel != 4)
+                throw new ArgumentOutOfRangeException("bytesPerPixel");
             Bpp = bytesPerPixel;
             Resize(w, h);
         }
@@ -199,6 +200,10 @@ namespace MacVNC
                 {
                     pixels[i] = c0; pixels[i + 1] = c1; pixels[i + 2] = c2; pixels[i + 3] = c3;
                 }
+            }
+            else if (Bpp == 1)
+            {
+                for (int i = start; i < end; ++i) pixels[i] = color[0];
             }
             else
             {

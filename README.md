@@ -1,4 +1,4 @@
-# MacVNC 0.4.1 · Direct LAN Remote Desktop for Mac on Windows
+# MacVNC 0.4.2 · Direct LAN Remote Desktop for Mac on Windows
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -32,7 +32,7 @@ Use Windows 10 or 11 (x64) with .NET Framework 4.8 or a later 4.x release. Open 
 
 ```powershell
 .\build.ps1
-.\dist\MacVNC-0.4.1.exe
+.\dist\MacVNC-0.4.2.exe
 ```
 
 The build script uses the C# compiler included with .NET Framework and produces a single executable. The repository excludes generated files in `dist`.
@@ -43,7 +43,7 @@ The app currently uses Simplified Chinese. The steps below include the labels yo
 
 1. On the Mac, install the latest security updates. Open **System Settings → General → Sharing**, turn on **Screen Sharing**, and click its info button. If you already use Remote Management, configure access there. macOS allows only one of these services at a time. See [Apple’s Screen Sharing guide](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac).
 2. Under **Allow access for**, make sure your Mac account has permission. **You don’t need a separate VNC password for the default login mode.** Use your Mac login password and preferably your [short account name](https://support.apple.com/guide/mac-help/if-you-forgot-your-user-or-account-name-mh35548/mac).
-3. On Windows, open `dist\MacVNC-0.4.1.exe`. Enter the Mac’s IP address or hostname in **Mac 地址**, or select a saved address under **我的设备** (My Devices). Leave **端口** (Port) at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port. Enter your username in **用户名** and password in **登录密码**, then click **连接** (Connect).
+3. On Windows, open `dist\MacVNC-0.4.2.exe`. Enter the Mac’s IP address or hostname in **Mac 地址**, or select a saved address under **我的设备** (My Devices). Leave **端口** (Port) at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port. Enter your username in **用户名** and password in **登录密码**, then click **连接** (Connect).
 
 **Connection security** — Mac account mode uses Apple Remote Desktop authentication (ARD, security type 30). It encrypts the login credentials. It does not verify the server’s identity or encrypt subsequent screen updates and keystrokes. Connect only to trusted devices over trusted networks. Prefer a VPN or a verified encrypted tunnel. Never expose port 5900 directly to the internet.
 
@@ -51,13 +51,14 @@ The app currently uses Simplified Chinese. The steps below include the labels yo
 
 ## Display modes
 
-Choose a mode between **保存设备地址** and **仅查看** before connecting. Disconnect to change modes. All three work with Mac account login.
+Choose a mode between **保存设备地址** and **仅查看** before connecting. Disconnect to change modes. All four modes work with Mac account login.
 
 | Mode | When to use it |
 | --- | --- |
 | **流畅** (Smooth, default) | Default mode for faster response and smoother dragging. Uses RGB565 (2 bytes per raw pixel instead of 4) and prefers ZRLE compression with local cursor rendering. Color gradients can show slight banding. |
 | **均衡** (Balanced) | For full 32-bit color. Prefers ZRLE and Zlib lossless compression with local cursor rendering. |
 | **兼容** (Compatible) | If you see a blank screen or incorrect colors, reconnect with the legacy Hextile/Raw encoding list and 32-bit pixels. This mode requests the next update after decoding the current one. |
+| **省流** (Low bandwidth, experimental) | Requests 8-bit BGR233. Each raw pixel takes one byte. The 256-color palette reduces color accuracy, especially in photos and gradients. Compressed traffic varies. Reconnect in Smooth mode if the server rejects this format or displays incorrect colors. |
 
 ### Reading the frame rate
 
@@ -82,7 +83,7 @@ MacVNC stores device names, addresses, ports, and view-only preferences in `%LOC
 
 ## Troubleshooting
 
-- **Window sections move out of sync during a drag.** Version 0.4.1 groups related updates before drawing. This is automatic in all three display modes. The client allows up to 24 ms for related pieces to arrive. Longer gaps can still cause a visible split. If part of a window remains out of place after release, use **刷新** (Refresh). See the [local simulation results](docs/Verification.md).
+- **Choppy or split windows while dragging** — Start with **流畅** (Smooth). Version 0.4.2 requests updates early and compares the regions received during the current drag to decide when to present them together. Drag a window for a few seconds, release it, then hover over the resolution at the top left. The tooltip retains FPS, incoming bandwidth, receive and decode time, time waiting for related updates and the longest gap for the last drag in this session. Click Refresh if an artifact persists. See the [simulation results](docs/Verification.md).
 
 - **Host not found** — Try the IP address of the active connection under **System Settings → Network** on the Mac. Hostnames depend on Windows name resolution. Enter the port in its own field.
 - **Mac account rejected** — Check the destination, short account name, login password, and Screen Sharing access list. Both username and password have a limit of 63 UTF-8 bytes each. The client rejects longer values without truncating them.
@@ -100,6 +101,8 @@ Open `MacVNC.csproj` in Visual Studio with the .NET Framework 4.8 Targeting Pack
 
 This command builds the client and runs the tests. The test executable and WPF screenshots go in `build\`. To run tests while the client is open, use `.\build.ps1 -TestOnly`.
 
-Run `.\build.ps1 -Benchmark` to test 1080p frame pacing with 120, 60 and 30 updates per second, including a 60 Hz test with network jitter. It also measures local decoding, bitmap writes and the timing of update requests. With Node.js installed, the benchmark also replays a compressed sample of the connection window at both color depths. It never captures your desktop.
+Run `.\build.ps1 -Benchmark` to test 1080p frame pacing with 120, 60 and 30 updates per second, including a 60 Hz test with network jitter. It also measures local decoding, bitmap writes and the timing of update requests. With Node.js installed, the benchmark also replays a compressed sample of the connection window at all three color depths. It never captures your desktop.
+
+Use `.\build.ps1 -DragBenchmark` to simulate slow and reordered updates and measure the time from sending a synthetic pointer move to a consistent bitmap write.
 
 The preview build is unsigned. Compatibility across macOS versions still needs testing.
