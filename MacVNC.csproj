@@ -43,7 +43,7 @@
     <Compile Include="src\Shell.cs"/>
     <Compile Include="src\Viewer.cs"/>
     <EmbeddedResource Include="src\Shell.xaml"><LogicalName>Shell.xaml</LogicalName></EmbeddedResource>
-    <EmbeddedResource Include="assets\Night.png"><LogicalName>Night.png</LogicalName></EmbeddedResource>
+    <EmbeddedResource Include="assets\Night.jpg"><LogicalName>Night.jpg</LogicalName></EmbeddedResource>
     <EmbeddedResource Include="assets\MacVNC.ico"><LogicalName>MacVNC.ico</LogicalName></EmbeddedResource>
     <None Include="src\app.manifest"/>
     <None Include="build.ps1"/>

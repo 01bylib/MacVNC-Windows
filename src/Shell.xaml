@@ -263,7 +263,7 @@
               </StackPanel>
             </Button>
           </Grid>
-          <TextBlock x:Name="Subtitle" Text="使用目标 Mac 的本机账户登录。" Style="{StaticResource Sub}" Margin="0,5,0,0"/>
+          <TextBlock x:Name="Subtitle" Text="Mac 端免安装，使用 Mac 本机账户登录。" Style="{StaticResource Sub}" Margin="0,5,0,0"/>
           <StackPanel x:Name="AliasBlock" Visibility="Collapsed" Margin="0,27,0,0">
             <TextBlock Text="设备名称" Style="{StaticResource Label}"/>
             <Border Style="{StaticResource Field}">
@@ -425,7 +425,7 @@
         </Grid>
         <StackPanel x:Name="Help" VerticalAlignment="Center" Visibility="Collapsed">
           <TextBlock Text="Mac 设置指南" Style="{StaticResource Header}"/>
-          <TextBlock Text="先将 Mac 更新到最新安全版本，再按以下步骤操作。" Style="{StaticResource Sub}"/>
+          <TextBlock Text="Mac 端免安装。请先更新系统，再开启内置共享功能。" Style="{StaticResource Sub}"/>
           <Grid Margin="0,30,0,0">
             <Border Style="{StaticResource Step}"><TextBlock Text="1" VerticalAlignment="Center" HorizontalAlignment="Center"/></Border>
             <StackPanel Margin="48,1,0,0">
@@ -447,7 +447,11 @@
               <TextBlock Style="{StaticResource Sub}" Text="在 Mac 的「网络」设置中查找 IP 地址，回到这里填写连接信息。默认端口为 5900，切勿将它暴露到公网。"/>
             </StackPanel>
           </Grid>
-          <Button x:Name="Back" Style="{StaticResource Primary}" Content="返回连接" Margin="0,28,0,0"/>
+          <Border Background="#192331" CornerRadius="9" Padding="13,10" Margin="0,18,0,0">
+            <TextBlock Foreground="#BACADA" FontSize="13" LineHeight="20" TextWrapping="Wrap"
+                       Text="标准 VNC 无法指定 Mac 输出 60 FPS。Apple 的「高性能」屏幕共享要求两端都是搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac，Windows 客户端无法直接使用。"/>
+          </Border>
+          <Button x:Name="Back" Style="{StaticResource Primary}" Content="返回连接" Margin="0,18,0,0"/>
         </StackPanel>
         <StackPanel x:Name="Pending" Visibility="Collapsed" VerticalAlignment="Center">
           <TextBlock x:Name="Status" Text="正在连接…" FontSize="26" FontWeight="SemiBold"/>
@@ -474,8 +478,6 @@
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
           <CheckBox x:Name="Watch" Style="{StaticResource Toggle}" Content="仅查看" Margin="0,0,21,0"/>
           <CheckBox x:Name="Command" Content="Ctrl → ⌘" IsChecked="True" ToolTip="将左 Ctrl 映射到 Mac 的 Command，右 Ctrl 始终保留" Margin="0,0,16,0"/>
-          <Button x:Name="OutputRate" Content="60 Hz" MinWidth="63" Foreground="{StaticResource Mint}"
-                  AutomationProperties.Name="固定输出频率" ToolTip="点击切换固定 60 / 30 Hz。画面不足时沿用上一帧。"/>
           <Button x:Name="WheelSpeed" Content="滚轮 4×" MinWidth="75" Margin="0,0,4,0"
                   AutomationProperties.Name="滚轮速度" ToolTip="点击切换每格滚动次数 1 / 2 / 4 / 6 / 8，默认 4 倍"/>
           <Button x:Name="Scale" Content="原始大小" ToolTip="切换适应窗口与原始像素"/>

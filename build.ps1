@@ -11,7 +11,7 @@ try {
         "/reference:$fx\WPF\WindowsBase.dll","/reference:$fx\WPF\PresentationCore.dll",
         "/reference:$fx\WPF\PresentationFramework.dll","/reference:$fx\System.Xaml.dll",
         "/reference:$fx\System.Runtime.Serialization.dll",
-        '/resource:src\Shell.xaml,Shell.xaml','/resource:assets\Night.png,Night.png',
+        '/resource:src\Shell.xaml,Shell.xaml','/resource:assets\Night.jpg,Night.jpg',
         '/resource:assets\MacVNC.ico,MacVNC.ico','/win32icon:assets\MacVNC.ico',
         '/win32manifest:src\app.manifest')
     if ($Benchmark -or $DragBenchmark) {
@@ -24,9 +24,9 @@ try {
         return
     }
     if (!$TestOnly) {
-        & $csc @common '/target:winexe' '/out:dist\MacVNC-0.4.3.exe' 'src\*.cs'
+        & $csc @common '/target:winexe' '/out:dist\MacVNC-1.0.0.exe' 'src\*.cs'
         if ($LASTEXITCODE) { throw 'Compile failed' }
-        Write-Host 'Built dist\MacVNC-0.4.3.exe'
+        Write-Host 'Built dist\MacVNC-1.0.0.exe'
     }
     if ($Test -or $TestOnly) {
         $env:MACVNC_TEST_NODE = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source

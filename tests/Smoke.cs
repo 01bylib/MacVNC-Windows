@@ -41,9 +41,14 @@ namespace MacVNC
                 shell = new Shell(data);
                 Render("home", 1060, 704);
                 Render("compact", 800, 525);
+                Check(shell.Get<TextBlock>("Subtitle").Text.Contains("免安装"), "Connection explains Mac needs no extra software");
                 Click("Guide");
                 Render("guide", 1060, 704);
                 Render("compact-guide", 900, 600);
+                Render("small-guide", 760, 500);
+                var back = shell.Get<Button>("Back");
+                Check(back.TranslatePoint(new Point(0,back.ActualHeight),shell.Root).Y <= 500,
+                    "Setup instructions fit at minimum size");
                 Click("Back");
                 Click("Devices");
                 Click("New");
@@ -65,6 +70,8 @@ namespace MacVNC
                 }
                 shell.DisplayFrame(frame);
                 Render("viewer", 1060, 704);
+                Check(shell.Root.FindName("OutputRate") == null && shell.Get<TextBlock>("Resolution").Text.Contains("标准 VNC"),
+                    "No fixed output selector or claimed refresh rate");
                 Render("viewer-compact", 760, 500);
                 var disconnect = shell.Get<Button>("Disconnect");
                 var tools = shell.Get<Grid>("WindowTools");

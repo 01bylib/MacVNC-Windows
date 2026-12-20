@@ -1,11 +1,15 @@
 OK Render home
 OK Render compact
+OK Connection explains Mac needs no extra software
 OK Render guide
 OK Render compact-guide
+OK Render small-guide
+OK Setup instructions fit at minimum size
 OK Render edit
 OK Address book round trip
 OK Render devices
 OK Render viewer
+OK No fixed output selector or claimed refresh rate
 OK Render viewer-compact
 OK Compact toolbar clears title bar controls
 OK Render native
@@ -198,17 +202,17 @@ OK Four split window moves, mixed frames 0, publications 5 including initial ima
 OK Back-to-back partial moves never combine different positions
 OK First deadline rounds up, not down
 OK 60 Hz without cumulative drift over 1000 seconds
-OK Skip missed deadlines without shifting phase
-OK 30 Hz under 0-7 ms timer jitter
-OK A long render cannot cause two back-to-back outputs
-OK Two early frames occupy successive slots
-OK Empty slot does not count as a new frame
-OK Retain both frames when the bitmap is locked
-OK Skip expired burst frame after a stall
+OK Do not burst after a stall
+OK Settle on 60 Hz under 0-7 ms of network jitter
+OK Busy bitmap retains pending updates
+OK Burst presents latest pixels and all pending changes
+OK No new presentation from empty mailbox
 OK Overload skips stale frames and combines incremental damage
-OK Fixed output holds frames without inflating new frame count or replaying notifications
-OK Minimized session pauses output
-OK Resume fixed output without another network message
+OK Coalesce notifications, retry a busy bitmap and ignore disposed sessions
+OK Static desktop causes no periodic render callbacks
+OK Minimized session defers pending pixels
+OK Restore shows pending pixels without a network round trip
+OK No wakeup when restoring an idle session
 OK Wheel default and signed multi-notch movement
 OK High resolution wheel fractions accumulate
 OK Wheel reversal discards previous direction remainder
@@ -235,11 +239,10 @@ OK Server push merges partial changes
 OK View-only keeps default local cursor
 OK Remote cursor applied on screen in control mode
 OK Returning to view-only restores local cursor
-OK Show actual FPS, target, decoder rate, local cursor and push mode
+OK Show bitmap update rate, decoder rate, local cursor and push mode
 OK Push region follows resize without per-frame polling
 OK Request full refresh during push
-OK Show repeated slots separately from fresh frames
-OK Switch to 30 Hz while idle without a pixel update
+OK Idle viewer reports zero updates and explains VNC limits
 OK Hold last image on empty or size-only update
 OK Resume incremental updates when push ends
 OK Pull prefetch restored
@@ -282,4 +285,4 @@ OK WPF BGR233 primary colors
 OK Odd-width BGR233 Zlib frame
 OK Indexed8 partial CopyRect
 OK Clear session metrics on disconnect economy
-PASS 284 checks
+PASS 287 checks

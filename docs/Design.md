@@ -1,4 +1,4 @@
-# MacVNC 0.4 界面与技术设计
+# MacVNC 1.0.0 界面与技术设计
 
 **使用场景**　用户在 Windows 主机上，通过受信任的网络查看或操作一台开启共享的 Mac。首版以日常桌面、开发调试、临时查看任务为目标。连接过程不依赖云端账户或中继服务。
 
@@ -20,7 +20,7 @@
 
 ![会话界面，画面为本地生成的渐变测试帧](viewer.png)
 
-**会话**　图中的渐变是测试像素。收到第一张画面后，客户端进入会话，左上角分别显示输出调度频率、新画面更新率、像素尺寸和接收速率。悬停可查看沿用上帧的次数、画面模式、矩形编码、解码速率和推送状态。右侧提供仅查看、键盘映射、输出频率、滚轮倍数、缩放、刷新、全屏和断开。输出频率和滚轮倍数在当前窗口内保留。失焦或进入仅查看时，客户端释放按下的键及鼠标按钮，并清除滚轮余量。
+**会话**　收到首张画面后进入会话。左上角显示每秒写入窗口的画面更新次数、像素尺寸和接收速率。悬停可查看画面模式、矩形编码、解码速率、推送状态及最近一次拖动的统计。右侧提供仅查看、键盘映射、滚轮倍数、缩放、刷新、全屏和断开。滚轮倍数在当前窗口内保留。失焦或进入仅查看时，客户端释放按下的键及鼠标按钮，并清除滚轮余量。示例中的渐变由本地测试程序生成。
 
 | 阶段 | 用户反馈 | 可执行的操作 |
 | --- | --- | --- |
@@ -44,28 +44,28 @@
 | [Framebuffer.cs](../src/Framebuffer.cs) | 缓冲读取、像素格式、Raw、CopyRect、Hextile 和坐标检查 |
 | [Compression.cs](../src/Compression.cs) | 分别保持 Zlib 与 ZRLE 的解压状态，验证图块、调色板、游程与数据长度 |
 | [FrameDelivery.cs](../src/FrameDelivery.cs) | 合并局部变化、隔离解码与显示中的画面 |
-| [FramePacer.cs](../src/FramePacer.cs) | 固定 60 / 30 Hz 显示调度、最小化暂停与断开清理 |
+| [FramePacer.cs](../src/FramePacer.cs) | 按需提交画面、位图忙时重试、最小化暂停与断开清理 |
 | [Outbox.cs](../src/Outbox.cs) | 输入和刷新请求的有序队列、滚轮倍数与余量、鼠标移动合并和节流 |
 | [RemoteCursor.cs](../src/RemoteCursor.cs) | RFB `-239` 本地光标解析与 Windows 原生光标句柄管理 |
 | [AddressBook.cs](../src/AddressBook.cs) | 端点解析、设备去重、文件并发与原子替换 |
 
-**技术选型**　C# 与 .NET Framework 4.8 WPF 可以直接利用当前 Windows 机器已有的编译器和桌面运行时。XAML、图标和插画嵌入可执行文件。分发时仅需一个 EXE，无需浏览器、后台服务或额外的 VNC 可执行文件。代价是需要维护协议解析和兼容性测试，当前编码范围有限。
+**技术选型**　C# 与 .NET Framework 4.8 WPF 可以直接利用当前 Windows 机器已有的编译器和桌面运行时。XAML、图标和压缩后的插画资源 `assets/Night.jpg` 嵌入可执行文件。`assets/Night.png` 保留为原图，不随 EXE 分发。分发时仅需一个 EXE，无需浏览器、后台服务或额外的 VNC 可执行文件。代价是需要维护协议解析和兼容性测试，当前编码范围有限。
 
 ### 网络与认证
 
 1. 校验地址和端口，允许 IPv4、IPv6 和系统可解析的主机名。名称解析等待上限 5 秒，候选地址的 TCP 建连总计约 9 秒。连接阶段可取消，返回表单后丢弃旧会话回调。
 2. 按 [RFB 协议规范](https://www.rfc-editor.org/rfc/rfc6143.html) 处理 3.3、3.7 与 3.8。识别 Apple 的 `003.889` 标识后，账户模式回复 RFB 3.8，并在服务端提供的列表中选择类型 30。没有该类型时立即返回明确错误，绝不把 Mac 账户密码用于 VNC 密码或明文认证。参考 [noVNC 的 RFB 协商和 ARD 实现](https://github.com/novnc/noVNC/blob/master/core/rfb.js)。
 3. 默认使用 Mac 账户认证。根据 [ARD 认证互操作记录](https://cafbit.com/post/apple_remote_desktop_quirks/) 通过 [Windows CNG](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_dh_parameter_header) 创建一次性 DH 密钥，使用系统 MD5 与 AES 实现协议指定的登录记录。用户名和密码分别编码为 UTF-8，以零结尾，每项最多 63 字节。登录数据仅用于本次请求。提交后清空密码框，认证结束或异常时释放临时密钥和凭据。用户手动选择传统 VNC 密码时才在 Apple 标识下回复 RFB 3.3 并仅接受类型 2，见 [RFC 6143 勘误版](https://www.rfc-editor.org/rfc/inline-errata/rfc6143.html)。
-4. 请求共享现有会话。均衡使用 BGR32，流畅使用 RGB565，均声明 CopyRect、[Zlib](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#zlib-encoding)、[ZRLE](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.7.6)、Hextile、Raw 和 DesktopSize。兼容使用 BGR32 并省去两种压缩编码。首帧与尺寸改变后请求整屏。均衡和流畅在读到首个像素矩形头时提前请求下一次增量更新，让网络往返与当前帧的传输和解码重叠。兼容在解码结束时发请求。
-5. 均衡和流畅会额外声明 [ContinuousUpdates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#continuousupdates-pseudo-encoding) 伪编码（−313）。第一次收到服务端消息 150 确认支持后，才发送 [EnableContinuousUpdates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#enablecontinuousupdates)，停止逐帧增量请求。尺寸变化时更新订阅区域并请求整屏。再次收到结束消息则切回增量请求。未确认支持时和兼容模式下始终保留请求流程。
+4. 请求共享现有会话。均衡使用 BGR32，流畅使用 RGB565，省流使用 BGR233。这三种模式均声明 CopyRect、[Zlib](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#zlib-encoding)、[ZRLE](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.7.6)、Hextile、Raw 和 DesktopSize。兼容使用 BGR32 并省去两种压缩编码。首帧与尺寸改变后请求整屏。流畅和省流在读到首个像素矩形头时提前请求下一次增量更新，均衡模式在上一条更新较快且未拖动时也会提前请求，让网络往返与当前帧的传输和解码重叠。兼容在解码结束时发请求。
+5. 均衡、流畅和省流会额外声明 [ContinuousUpdates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#continuousupdates-pseudo-encoding) 伪编码（−313）。第一次收到服务端消息 150 确认支持后，才发送 [EnableContinuousUpdates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#enablecontinuousupdates)，停止逐帧增量请求。尺寸变化时更新订阅区域并请求整屏。再次收到结束消息则切回增量请求。未确认支持时和兼容模式下始终保留请求流程。
 6. 每次网络读取在首帧前设置 15 秒超时，接收首帧后允许静态桌面长期无更新。会话没有单独的心跳机制，静默网络故障可能要等到下次 I/O 才能识别。
 
 ### 显示与输入
 
 - **读线程**使用 64 KiB 接收缓冲，按顺序解码每一次更新，保证 CopyRect 可以读取之前的像素。单边上限 8192，像素总数上限 2100 万。Hextile 将相邻纯色图块的首行拼好后一起向下复制，遇到 Raw 或子矩形图块则分开处理。压缩矩形按声明长度分段读取，两个解压器分别保留各自的字典。远端剪贴板消息只限长读取并丢弃。
-- **画面交接**最多保留两张已交付的画面。下一轮解码开始时，若前一张尚未显示，就把变化区域复制到可复用的快照。若两张相继到达，且较早那张的等待时间不超过一个半显示周期，则依次显示。积压更多或快照过期时合并所有未显示的区域，直接显示最新状态。网络读取期间不持有画面锁。
-- **固定输出**以 Stopwatch 计算绝对时刻，默认每秒 60 次，可在会话中切换到每秒 30 次。首次启动或从暂停恢复时留 8 ms 余量，此后到包时间不改变节奏。错过时刻时跳过积压的周期。没有新画面或位图正忙时，WPF 重绘上一张，不重新拷贝像素，待显示数据在下一周期重试。调度次数与新画面写入次数分开统计。
-- **计时器**优先使用 Windows [高分辨率等待计时器](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)，每次只安排下一次唤醒，最小化后暂停唤醒，不改变系统计时器精度。无法使用时回退到 DispatcherTimer。会话结束后取消监听，丢弃旧会话的回调。
+- **画面交接**只排队一次界面更新。UI 及时读取时直接使用已解码的像素。新一轮解码前，若上次画面仍未显示，则把变化区域复制到可复用的快照。新画面就绪时合并未显示的区域，避免回放积压帧。网络读取期间不持有画面锁。
+- **按需显示**由收到像素更新触发。首帧和空闲后的画面可立即显示，连续更新按每秒约 60 次的本地上限安排写入。该上限不控制 Mac 供帧。界面不重复提交上一帧。空更新、光标或尺寸通知不计入画面更新率。
+- **计时器**优先使用 Windows [高分辨率等待计时器](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)，仅在已有画面等待提交时安排单次唤醒，最小化后暂停提交，不改变系统计时器精度。无法使用时回退到 DispatcherTimer。会话结束后取消监听，丢弃旧会话的回调。
 - **UI 线程**将变化区域写入与传输格式一致的 WriteableBitmap。相邻区域在合并不增加复制量时合并，超过 32 个区域时退回外接矩形。位图繁忙时延后重试，避免在界面线程等待渲染。原始大小根据显示器 DPI 换算，等比适应时按实际图像区域计算鼠标坐标，避开黑边。
 - **滚轮**按 120 个 Windows 增量单位为一格。先乘以用户选定的倍数，再累积换算成整数步。换向和调整倍数时清除余量。每步使用一对指针消息，保留已有按键状态，一次事件合并在同一条队列消息内。单次最多 256 步，占用 3072 字节，可放入写线程的 4096 字节缓冲区。
 - **写线程**批量发送输入和刷新请求。仅合并连续、尚未发出且按键状态相同的鼠标移动，保留按下、释放、滚轮和键盘事件的顺序。队列最多容纳 512 条消息。队列饱和时结束会话，避免长时间累积失效操作。客户端不会安装全局键盘钩子。默认左 Ctrl 对应 Super，Alt 对应 Meta，参考 [macOS VNC 按键映射实测](https://zenn.dev/musicflow/articles/macos-screen-sharing-rfb-traps?locale=en)。真实机型与输入源需要分别验证。
@@ -75,6 +75,6 @@
 
 账户模式加密登录记录，但不验证主机身份，也不加密后续的画面与输入。传统 VNC 密码同样不提供通道保密性。按 [Apple 安全说明](https://support.apple.com/zh-cn/guide/remote-desktop/apde0dd523e/mac)，使用传统 VNC 时应设置独立专用密码并限制可访问的网络。「仅查看」是客户端操作限制，无法代替 Mac 端的访问控制。
 
-按 BGR32 计算，3840 × 2160 全屏 Raw 数据约为 31.6 MiB / 帧。增量刷新适用于局部变化，视频和快速滚动仍可能显著增加负载。本版没有音频、文件传输、跨设备剪贴板、独立显示器选择或 Apple 高性能屏幕共享。
+按 BGR32 计算，3840 × 2160 全屏 Raw 数据约为 31.6 MiB / 帧。增量刷新适用于局部变化，视频和快速滚动仍可能显著增加负载。本版不提供音频、文件传输、跨设备剪贴板或独立显示器选择。[Apple 的高性能屏幕共享](https://support.apple.com/zh-cn/guide/remote-desktop/apdf8e09f5a9/mac)要求两端都是搭载 Apple 芯片、运行 macOS 14 或以上版本的 Mac，Windows 客户端无法直接使用。
 
 后续优先在真实 Mac 上对比各模式的滚动、窗口拖动和输入延迟，记录服务端实际采用的编码，详见[验证清单](Verification.md)。若需要面向组织分发，还应补充签名、更新策略与版本回退。

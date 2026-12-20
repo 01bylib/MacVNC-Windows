@@ -40,8 +40,7 @@ namespace MacVNC
                 Cadence(window, 60, true);
                 Cadence(window, 60, false, true);
                 Cadence(window, 30, true);
-                Cadence(window, 30, true, false, 60, true);
-                Cadence(window, 30, true, false, 30, true);
+                Cadence(window, 30, true, false, true);
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MACVNC_TEST_NODE"))) CompareModes();
                 else Console.WriteLine("Node.js unavailable, skipping the optional compression sample.");
                 return 0;

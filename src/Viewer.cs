@@ -48,8 +48,7 @@ namespace MacVNC
         readonly DispatcherTimer statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         readonly Stopwatch statsClock = new Stopwatch();
         long lastBytes, lastUpdates;
-        int presented, outputSlots;
-        int outputRate = FrameClock.DefaultRate;
+        int presented;
         readonly WheelInput wheel = new WheelInput();
 
         void InitViewer()
@@ -68,14 +67,6 @@ namespace MacVNC
             watch.Click += delegate { ReleaseInput(); UpdateScreenCursor(); screen.Focus(); };
             command.Click += delegate { ReleaseInput(); screen.Focus(); };
             On("Disconnect", () => EndSession(""));
-            On("OutputRate", () =>
-            {
-                outputRate = outputRate == 60 ? 30 : 60;
-                Get<Button>("OutputRate").Content = outputRate + " Hz";
-                if (pacer != null) pacer.SetRate(outputRate);
-                ResetStats();
-                screen.Focus();
-            });
             On("WheelSpeed", () =>
             {
                 wheel.Cycle();
@@ -159,18 +150,9 @@ namespace MacVNC
             return true;
         }
 
-        // WPF retains the last complete bitmap. Redraw it at a missed slot
-        // without rereading the decoder or counting another new picture.
-        internal void OutputSlot(bool fresh)
-        {
-            if (bitmap == null || page != "Viewer") return;
-            if (!fresh) screen.InvalidateVisual();
-            outputSlots++;
-        }
-
         void ResetStats()
         {
-            presented = outputSlots = 0;
+            presented = 0;
             lastBytes = session == null ? 0 : session.ReceivedBytes;
             lastUpdates = session == null ? 0 : session.DecodedUpdates;
             statsClock.Restart();
@@ -237,19 +219,18 @@ namespace MacVNC
                 session.Mode == DisplayMode.Compatible ? "兼容" : "均衡";
             string size = bitmap.PixelWidth + " × " + bitmap.PixelHeight;
             string fps = "新画面 " + (presented / seconds).ToString("0") + " FPS";
-            string hz = (outputSlots / seconds).ToString("0") + " Hz";
-            LabelText("Resolution", hz + "  ·  " + fps + "  ·  " + size + "  ·  " + rate);
+            LabelText("Resolution", fps + "  ·  " + size + "  ·  " + rate);
             Get<TextBlock>("Resolution").ToolTip = size + "  ·  " + format + "  ·  " + session.LastEncoding + "  ·  " +
                 (session.Continuous ? "连续推送" : "增量请求") +
                 (session.HasRemoteCursor ? "  ·  本地光标" : "") +
                 "\n解码 " + ((updates - lastUpdates) / seconds).ToString("0.0") + " 次/秒  ·  单次约 " +
                 session.LastUpdateMs + " ms  ·  接收 " + rate +
-                "\n输出调度 " + (outputSlots / seconds).ToString("0.0") + " / " + outputRate + " Hz  ·  沿用上帧 " +
-                Math.Max(0, outputSlots - presented) + " 次\n新画面 " + (presented / seconds).ToString("0.0") +
-                " FPS  ·  静止时可降至 0。输出调度不代表显示器实测刷新率。" + lastDrag;
+                "\n新画面 " + (presented / seconds).ToString("0.0") +
+                " FPS  ·  仅统计写入窗口的画面更新，静止时可降至 0。" +
+                "\n标准 VNC 的更新速度取决于 Mac、网络和本机处理速度。" + lastDrag;
             lastUpdates = updates;
             lastBytes = received;
-            presented = outputSlots = 0;
+            presented = 0;
             statsClock.Restart();
         }
 
@@ -265,7 +246,7 @@ namespace MacVNC
             {
                 bitmap = new WriteableBitmap(f.Width, f.Height, 96, 96, format, f.Bpp == 1 ? Bgr233.Palette() : null);
                 screen.Source = bitmap;
-                LabelText("Resolution", "固定 " + outputRate + " Hz  ·  " + f.Width + " × " + f.Height);
+                LabelText("Resolution", f.Width + " × " + f.Height + "  ·  标准 VNC");
                 StretchScreen();
             }
             if (!bitmap.TryLock(new Duration(TimeSpan.Zero))) return false;

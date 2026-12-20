@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("MacVNC")]
 [assembly: AssemblyDescription("Windows 远程桌面客户端")]
-[assembly: AssemblyVersion("0.4.3.0")]
+[assembly: AssemblyVersion("1.0.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacVNC
@@ -65,7 +65,7 @@ namespace MacVNC
 
         public Shell(string path)
         {
-            Title = "MacVNC 0.4.3";
+            Title = "MacVNC 1.0.0";
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = Math.Min(1060, SystemParameters.WorkArea.Width);
             Height = Math.Min(704, SystemParameters.WorkArea.Height);
@@ -83,7 +83,7 @@ namespace MacVNC
                 var icon = new IconBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
                 Icon = icon.Frames[icon.Frames.Count - 1];
             }
-            Get<Image>("Scenery").Source = Picture("Night.png");
+            Get<Image>("Scenery").Source = Picture("Night.jpg");
             Get<Image>("Logo").Source = Icon;
             host = Get<TextBox>("Host");
             port = Get<TextBox>("Port");
@@ -157,7 +157,7 @@ namespace MacVNC
             Get<Grid>("Home").ColumnDefinitions[0].Width = new GridLength(art);
             ShowPart("Art", art > 0);
             Get<Grid>("Panel").Margin = new Thickness(w < 970 ? 26 : 38, 0, w < 970 ? 26 : 38, 0);
-            double barScale = Math.Min(1, width / 980);
+            double barScale = Math.Min(1, width / 925);
             Get<Grid>("Bar").LayoutTransform = new ScaleTransform(barScale, barScale);
         }
 
@@ -197,7 +197,7 @@ namespace MacVNC
             LabelText("SecretHint", legacy ? "输入 VNC 专用密码" : "输入 Mac 登录密码");
             System.Windows.Automation.AutomationProperties.SetName(password, legacy ? "VNC 专用密码" : "Mac 登录密码");
             LabelText("Subtitle", editMode ? "仅在这台 Windows 电脑上保存设备信息。" :
-                legacy ? "兼容模式仅接受独立的 VNC 密码，请勿输入系统密码。" : "使用目标 Mac 的本机账户登录。");
+                legacy ? "兼容模式仅接受独立的 VNC 密码，请勿输入系统密码。" : "Mac 端免安装，使用 Mac 本机账户登录。");
             LabelText("GuideAuth", legacy ? "使用独立的 VNC 密码" : "允许你的 Mac 账户访问");
             LabelText("GuideAuthText", legacy
                 ? "仅当 Mac 已允许 VNC 显示程序使用密码控制屏幕时，使用该专用密码。要用用户名和登录密码，请切回 Mac 账户模式。"
@@ -331,7 +331,7 @@ namespace MacVNC
             pacer = new FramePacer(Dispatcher, () =>
             {
                 if (session != current) return true;
-                if (!current.Frames.TryPresent(TryDisplayFrame, outputRate)) return false;
+                if (!current.Frames.TryPresent(TryDisplayFrame)) return false;
                 if (page == "Pending")
                 {
                     if (remember.IsChecked == true && book != null)
@@ -344,7 +344,7 @@ namespace MacVNC
                     StartViewer(d);
                 }
                 return true;
-            }, outputRate, OutputSlot);
+            });
             pacer.SetPaused(WindowState == WindowState.Minimized);
             current.Updated += pacer.Notify;
             current.CursorUpdated += cursor => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
