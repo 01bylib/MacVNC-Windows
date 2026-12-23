@@ -1,14 +1,16 @@
 # MacVNC 1.0.0 · Connect to a Mac from Windows
 
-**English** · [简体中文](README.zh-CN.md)
+**English** · [Simplified Chinese](README.zh-CN.md)
 
 **Nothing to install on the Mac. One portable EXE on Windows.** Turn on macOS Screen Sharing and sign in with your Mac account. MacVNC connects directly over your LAN without a separate host app, cloud relay or third-party account.
 
-[Download the Windows x64 EXE (about 501 KiB)](https://github.com/01bylib/MacVNC-Windows/releases/download/v1.0.0/MacVNC-1.0.0.exe) · [First connection](#first-connection) · [Build from source](#build-from-source) · [Design notes (Chinese)](docs/Design.md) · [Test results and SHA-256](docs/Verification.md)
+[Download the Windows x64 EXE (about 501 KiB)](https://github.com/01bylib/MacVNC-Windows/releases/download/v1.0.0/MacVNC-1.0.0.exe) · [First connection](#first-connection) · [Build from source](#build-from-source) · [Design notes (Chinese)](docs/Design.md) · [Test results and SHA-256 (Chinese)](docs/Verification.md)
 
 Requires Windows 10 or 11 x64 and .NET Framework 4.8 or a later 4.x runtime. Use a trusted LAN or managed VPN.
 
-![MacVNC connection window with address, username and password fields](docs/home.png)
+MacVNC 1.0.0 uses Simplified Chinese. This guide translates the controls into English and shows where to find them on the [original connection screen](docs/home.png).
+
+![English guide to the Mac address, port, account, and connection controls](docs/connection-guide.en.png)
 
 ### Why might I see only 15–30 FPS?
 
@@ -16,7 +18,7 @@ MacVNC uses standard VNC (RFB) to receive screen changes from the built-in macOS
 
 Apple's High Performance screen sharing supports 30 or 60 FPS. [Apple requires](https://support.apple.com/en-us/guide/remote-desktop/apdf8e09f5a9/mac) **two Macs, both with Apple silicon and both running macOS Sonoma 14 or later**. This Windows client cannot use that mode directly. These requirements apply only to Apple's High Performance mode.
 
-The **新画面** counter measures bitmap updates written by the client. An update can affect part of the screen, and several changes can be combined into one write. The last picture stays visible during idle periods and the counter can drop to zero. For smoother motion, try **流畅** (Smooth), a wired connection or a lower display resolution on the Mac.
+The **FPS counter** at the top left shows how often the client updates the displayed image. A single update can change just part of the screen or combine several changes. When the desktop is still, the last image stays visible and the counter can drop to zero. For smoother motion, try **Smooth** mode, a wired connection or a lower display resolution on the Mac.
 
 ## Build from source
 
@@ -31,26 +33,25 @@ The build script uses the C# compiler included with .NET Framework and produces 
 
 ## First connection
 
-The app currently uses Simplified Chinese. The steps below include the labels you’ll see on screen.
-
 1. On the Mac, install the latest security updates. Open **System Settings → General → Sharing**, turn on **Screen Sharing**, and click its info button. If you already use Remote Management, configure access there. macOS allows only one of these services at a time. See [Apple’s Screen Sharing guide](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac).
 2. Under **Allow access for**, make sure your Mac account has permission. **You don’t need a separate VNC password for the default login mode.** Use your Mac login password and preferably your [short account name](https://support.apple.com/guide/mac-help/if-you-forgot-your-user-or-account-name-mh35548/mac).
-3. On Windows, open `MacVNC-1.0.0.exe`. Enter the Mac’s IP address or hostname in **Mac 地址**, or select a saved address under **我的设备** (My Devices). Leave **端口** (Port) at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port. Enter your username in **用户名** and password in **登录密码**, then click **连接** (Connect).
+3. On Windows, open `MacVNC-1.0.0.exe`. Enter the Mac’s IP address or hostname in **Mac address**, or use the second tab, **My Devices**, to select a saved address. Leave **Port** at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port.
+4. Fill in **Username** and **Login password** with your Mac credentials. Click the green **Connect** button at the bottom of the form.
 
 **Connection security** — Mac account mode uses Apple Remote Desktop authentication (ARD, security type 30). It encrypts the login credentials. It does not verify the server’s identity or encrypt subsequent screen updates and keystrokes. Connect only to trusted devices over trusted networks. Prefer a VPN or a verified encrypted tunnel. Never expose port 5900 directly to the internet.
 
-**Legacy VNC mode** — Choose **改用 VNC 密码** (Use VNC password) only for a server that already has a dedicated VNC password. This mode accepts 1–8 printable ASCII characters. Never enter your Mac login password in this mode. MacVNC won’t automatically retry with a different authentication method. See [Apple’s VNC security guidance](https://support.apple.com/guide/remote-desktop/apde0dd523e/mac).
+**Legacy VNC mode** — Choose **Use VNC password** at the upper right of the form only if the server already has a dedicated VNC password. This mode accepts 1–8 printable ASCII characters. Never enter your Mac login password in this mode. MacVNC won’t automatically retry with a different authentication method. See [Apple’s VNC security guidance](https://support.apple.com/guide/remote-desktop/apde0dd523e/mac).
 
 ## Display modes
 
-Choose a mode between **保存设备地址** and **仅查看** before connecting. Disconnect to change modes. All four modes work with Mac account login.
+Before connecting, open the menu between **Save address** and **View only**. The options below follow the order in the app. All four work with Mac account login. To change modes, disconnect and reconnect.
 
 | Mode | When to use it |
 | --- | --- |
-| **流畅** (Smooth, default) | Default mode for faster response and smoother dragging. Uses RGB565 (2 bytes per raw pixel instead of 4) and prefers ZRLE compression with local cursor rendering. Color gradients can show slight banding. |
-| **均衡** (Balanced) | For full 32-bit color. Prefers ZRLE and Zlib lossless compression with local cursor rendering. |
-| **兼容** (Compatible) | If you see a blank screen or incorrect colors, reconnect with the legacy Hextile/Raw encoding list and 32-bit pixels. This mode requests the next update after decoding the current one. |
-| **省流** (Low bandwidth, experimental) | Requests 8-bit BGR233. Each raw pixel takes one byte. The 256-color palette reduces color accuracy, especially in photos and gradients. Compressed traffic varies. Reconnect in Smooth mode if the server rejects this format or displays incorrect colors. |
+| **1. Balanced** | Choose this for 32-bit color. It prefers lossless ZRLE and Zlib compression and renders the cursor locally. |
+| **2. Smooth** (default) | Start here for faster response when dragging windows. RGB565 uses two bytes per raw pixel. The client prefers ZRLE compression and renders the cursor locally. Gradients may show slight banding. |
+| **3. Compatible** | Try this if the screen is blank or colors look wrong. It uses 32-bit pixels with Hextile or Raw encoding and requests the next update after decoding the current one. |
+| **4. Low bandwidth** (experimental) | Requests 8-bit BGR233 with 256 colors. Each raw pixel takes one byte. Compressed traffic varies, and photos and gradients lose detail. Switch back to Smooth if the server rejects this format or colors look wrong. |
 
 Hover over the frame rate to see the encoding, decoded updates per second, and whether the server is pushing changes or answering incremental requests. The client enables [continuous updates](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#enablecontinuousupdates) only after the server confirms support. Compatible mode always uses requests.
 
@@ -58,25 +59,24 @@ Hover over the frame rate to see the encoding, decoded updates per second, and w
 
 | Task | How to do it |
 | --- | --- |
-| Save a Mac | Select **保存设备地址** to save the address after the first frame arrives. You can also add, edit, and remove entries under **我的设备**. |
-| View without controlling | Enable **仅查看** (View only) before connecting or in the session toolbar. After turning it off, click the remote desktop to restore keyboard focus. |
-| Adjust scrolling | Click **滚轮 4×** to cycle through 1×, 2×, 4×, 6× and 8×. Each wheel notch sends four scroll steps by default. Small deltas from precision wheels accumulate. Distance depends on the Mac app. |
+| Save a Mac | Select **Save address** below the password field. The app saves the address after the first frame arrives. Use **My Devices** to add, edit or remove entries. |
+| View without controlling | Enable **View only** using the toggle to the right of the display menu or the toggle in the session toolbar. After turning it off, click the remote desktop to restore keyboard focus. |
+| Adjust scrolling | Click the wheel speed button (initially **4×**) in the toolbar to cycle through 1×, 2×, 4×, 6× and 8×. Each wheel notch sends four scroll steps by default. Small deltas from precision wheels accumulate. Distance depends on the Mac app. |
 | Copy and paste within macOS | Use left Ctrl+C and left Ctrl+V. Left Ctrl maps to Command by default. Right Ctrl remains Control. Clear **Ctrl → ⌘** in the toolbar to disable the mapping. |
 | Use Option or type in Chinese | Alt maps to Option. The client assumes a US keyboard layout. For Chinese text, switch the input source on the Mac. |
-| Adjust the display | The desktop fits the window by default. Click **原始大小** (Actual size) to view individual pixels and scroll around the desktop. |
-| Manage a session | F11 toggles full screen and keeps the toolbar visible. **断开** (Disconnect) returns to the connection form. Esc cancels a pending connection. |
+| Adjust the display | The desktop fits the window by default. Click **Actual size** next to the wheel speed button to view individual pixels and scroll around the desktop. |
+| Manage a session | F11 toggles full screen and keeps the toolbar visible. The red **Disconnect** button returns to the connection form. Esc cancels a pending connection. |
 
 MacVNC stores device names, addresses, ports, and view-only preferences in `%LOCALAPPDATA%\MacVNC\devices.json`. It never saves usernames or passwords to that file. Each window connects to one Mac at a time. The client does not scan the network, reconnect in the background, or sync the Windows clipboard.
 
 ## Troubleshooting
 
-- **Choppy or split windows while dragging** — Start with **流畅** (Smooth). The client requests updates early and compares the regions received during the current drag to decide when to present them together. Drag a window for a few seconds, release it, then hover over the frame rate at the top left. The tooltip retains FPS, incoming bandwidth, receive and decode time, time waiting for related updates and the longest gap for the last drag in this session. Click Refresh if an artifact persists. See the [simulation results](docs/Verification.md).
-
+- **Choppy or split windows while dragging** — Start with **Smooth**. The client requests updates early and compares the regions received during the current drag to decide when to present them together. Drag a window for a few seconds, release it, then hover over the frame rate at the top left. The tooltip retains FPS, incoming bandwidth, receive and decode time, time waiting for related updates and the longest gap for the last drag in this session. Click Refresh if an artifact persists. See the [simulation results (Chinese)](docs/Verification.md).
 - **Host not found** — Try the IP address of the active connection under **System Settings → Network** on the Mac. Hostnames depend on Windows name resolution. Enter the port in its own field.
 - **Mac account rejected** — Check the destination, short account name, login password, and Screen Sharing access list. Both username and password have a limit of 63 UTF-8 bytes each. The client rejects longer values without truncating them.
 - **ARD 30 unavailable** — Check that the address and port point to Apple Screen Sharing. Mac account login requires the server to offer security type 30. Never enter your system password in the legacy VNC field.
 - **Connection interrupted** — Check that the Mac is awake, reachable, and still sharing its screen. The address stays in the form. Enter the password again to reconnect.
-- **Lag at high resolutions** — Reconnect in **流畅** (Smooth) mode, try a wired connection or lower the Mac’s display resolution. Scaling the image on Windows leaves the amount of network traffic unchanged.
+- **Lag at high resolutions** — Reconnect in **Smooth** mode, try a wired connection or lower the Mac’s display resolution. Scaling the image on Windows leaves the amount of network traffic unchanged.
 
 ## Development and testing
 
