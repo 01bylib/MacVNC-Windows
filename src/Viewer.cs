@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using System.Diagnostics;
 
@@ -34,7 +37,7 @@ namespace MacVNC
         Image screen;
         ScrollViewer viewport;
         WriteableBitmap bitmap;
-        CheckBox watch, command;
+        CheckBox watch, command, clipboardSync;
         byte buttons;
         int lastX, lastY, pressX, pressY;
         bool draggingWindow;
@@ -45,11 +48,21 @@ namespace MacVNC
         DispatcherTimer moveFlushTimer;
         Cursor remoteCursor;
         bool ownsRemoteCursor;
+        HwndSource hwndSource;
+        bool clipboardListening;
+        string lastRemoteClipboard;
         readonly DispatcherTimer statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         readonly Stopwatch statsClock = new Stopwatch();
         long lastBytes, lastUpdates;
         int presented;
         readonly WheelInput wheel = new WheelInput();
+        readonly WheelInput hwheel = new WheelInput();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool AddClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
         void InitViewer()
         {
@@ -64,12 +77,38 @@ namespace MacVNC
             viewport = Get<ScrollViewer>("Viewport");
             watch = Get<CheckBox>("Watch");
             command = Get<CheckBox>("Command");
-            watch.Click += delegate { ReleaseInput(); UpdateScreenCursor(); screen.Focus(); };
+            clipboardSync = Get<CheckBox>("ClipboardSync");
+            watch.Click += delegate { ReleaseInput(); UpdateScreenCursor(); UpdateControlButtons(); screen.Focus(); };
             command.Click += delegate { ReleaseInput(); screen.Focus(); };
+            clipboardSync.Click += delegate
+            {
+                bool enabled = clipboardSync.IsChecked == true;
+                if (session != null) session.ClipboardEnabled = enabled;
+                if (enabled && CanControl) PushLocalClipboard(true);
+                screen.Focus();
+            };
+            On("Shortcuts", () => { if (CanControl) Get<Popup>("ShortcutPopup").IsOpen = !Get<Popup>("ShortcutPopup").IsOpen; });
+            On("ShortcutSpotlight", () => SendShortcut(0xffeb, 32));
+            On("ShortcutSwitchApp", () => SendShortcut(0xffeb, 0xff09));
+            On("ShortcutCloseWindow", () => SendShortcut(0xffeb, 'w'));
+            On("ShortcutQuitApp", () => SendShortcut(0xffeb, 'q'));
+            On("ShortcutScreenshot", () => SendShortcut(0xffeb, 0xffe1, '4'));
+            On("ShortcutLock", () => SendShortcut(0xffe3, 0xffeb, 'q'));
+            On("ShortcutForceQuit", () => SendShortcut(0xffe7, 0xffeb, 0xff1b));
+            SourceInitialized += delegate
+            {
+                hwndSource = PresentationSource.FromVisual(this) as HwndSource;
+                if (hwndSource != null)
+                {
+                    hwndSource.AddHook(WindowHook);
+                    clipboardListening = AddClipboardFormatListener(hwndSource.Handle);
+                }
+            };
             On("Disconnect", () => EndSession(""));
             On("WheelSpeed", () =>
             {
                 wheel.Cycle();
+                hwheel.Cycle();
                 Get<Button>("WheelSpeed").Content = "滚轮 " + wheel.Speed + "×";
                 screen.Focus();
             });
@@ -150,6 +189,96 @@ namespace MacVNC
             return true;
         }
 
+        internal bool ForwardHorizontalWheel(int delta)
+        {
+            if (!CanControl) return false;
+            int steps = hwheel.Add(delta);
+            if (steps != 0)
+            {
+                moveFlushTimer.Stop();
+                FlushPendingMove(true);
+                session.HorizontalWheel(lastX, lastY, buttons, steps);
+            }
+            return true;
+        }
+
+        internal bool SendShortcut(params uint[] symbols)
+        {
+            Get<Popup>("ShortcutPopup").IsOpen = false;
+            if (!CanControl || symbols == null || symbols.Length == 0) return false;
+            ReleaseInput();
+            session.SendChord(symbols);
+            screen.Focus();
+            return true;
+        }
+
+        void UpdateControlButtons()
+        {
+            bool writable = watch.IsChecked != true;
+            Get<Button>("Shortcuts").IsEnabled = writable;
+            if (!writable) Get<Popup>("ShortcutPopup").IsOpen = false;
+        }
+
+        void DisposeWindowHooks()
+        {
+            if (hwndSource == null) return;
+            if (clipboardListening)
+            {
+                RemoveClipboardFormatListener(hwndSource.Handle);
+                clipboardListening = false;
+            }
+            hwndSource.RemoveHook(WindowHook);
+            hwndSource = null;
+        }
+
+        IntPtr WindowHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_MOUSEHWHEEL = 0x020E;
+            const int WM_CLIPBOARDUPDATE = 0x031D;
+            if (msg == WM_CLIPBOARDUPDATE)
+            {
+                if (CanControl && clipboardSync.IsChecked == true) PushLocalClipboard(false);
+                return IntPtr.Zero;
+            }
+            if (msg == WM_MOUSEHWHEEL && CanControl && screen != null && screen.IsMouseOver)
+            {
+                var pt = Mouse.GetPosition(screen);
+                lastX = Coordinate(pt.X, screen.ActualWidth, bitmap.PixelWidth);
+                lastY = Coordinate(pt.Y, screen.ActualHeight, bitmap.PixelHeight);
+                int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+                if (delta != 0)
+                {
+                    ForwardHorizontalWheel(delta);
+                    handled = true;
+                }
+            }
+            return IntPtr.Zero;
+        }
+
+        internal void ApplyRemoteClipboard(string text)
+        {
+            if (clipboardSync.IsChecked != true || text == null) return;
+            string windowsText = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+            lastRemoteClipboard = windowsText;
+            try { Clipboard.SetText(windowsText); }
+            catch { }
+        }
+
+        void PushLocalClipboard(bool force)
+        {
+            if (session == null || clipboardSync.IsChecked != true || watch.IsChecked == true) return;
+            try
+            {
+                if (!Clipboard.ContainsText()) return;
+                string text = Clipboard.GetText();
+                if (string.IsNullOrEmpty(text)) return;
+                if (!force && text == lastRemoteClipboard) return;
+                lastRemoteClipboard = text;
+                session.SendClipboard(text);
+            }
+            catch { }
+        }
+
         void ResetStats()
         {
             presented = 0;
@@ -169,6 +298,7 @@ namespace MacVNC
             if (bitmap != null) presented = 1;
             Page("Viewer");
             UpdateScreenCursor();
+            UpdateControlButtons();
             StretchScreen();
             screen.Focus();
         }
@@ -311,6 +441,8 @@ namespace MacVNC
             Get<TextBlock>("Resolution").ToolTip = null;
             ReleaseInput();
             lastDrag = null;
+            lastRemoteClipboard = null;
+            Get<Popup>("ShortcutPopup").IsOpen = false;
             ClearRemoteCursor();
             if (fullscreen) Fullscreen();
             screen.Source = null;

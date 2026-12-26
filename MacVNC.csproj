@@ -37,6 +37,7 @@
     <Compile Include="src\Compression.cs"/>
     <Compile Include="src\FrameDelivery.cs"/>
     <Compile Include="src\FramePacer.cs"/>
+    <Compile Include="src\LanDiscovery.cs"/>
     <Compile Include="src\Outbox.cs"/>
     <Compile Include="src\RemoteCursor.cs"/>
     <Compile Include="src\RfbClient.cs"/>

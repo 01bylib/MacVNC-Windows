@@ -92,6 +92,8 @@ namespace MacVNC
             CheckDragSeams();
             CheckPacing();
             CheckWheel();
+            CheckLanDiscovery();
+            CheckClipboardAndShortcuts();
             CheckMode("continuous",0);
             CheckMode("smooth",1);
             CheckMode("compatible",2);
@@ -554,6 +556,165 @@ namespace MacVNC
                     }
                     Click("Disconnect");
                     Check(shell.Get<TextBlock>("Resolution").ToolTip == null, "Clear session metrics on disconnect " + mode);
+                }
+            }
+            finally { listener.Stop(); }
+        }
+
+        static void CheckLanDiscovery()
+        {
+            byte[] query = LanDiscovery.BuildQuery(LanDiscovery.ServiceType, 12, true);
+            Check(query.Length > 20 && query[5] == 1 && query[query.Length - 2] == 0x80 && query[query.Length - 1] == 1,
+                "mDNS unicast-response PTR query format");
+
+            // Synthetic RFC 6762 response with compressed names: PTR + SRV + A (192.168.50.91:5900).
+            var resp = new MemoryStream();
+            Send(resp, 0,0, 0x84,0x00, 0,0, 0,1, 0,0, 0,2); // QR=1, AN=1, AR=2
+            // Offset 12: _rfb._tcp.local (17 bytes: 4 _rfb 4 _tcp 5 local 0)
+            Send(resp, 4, (byte)'_', (byte)'r', (byte)'f', (byte)'b',
+                       4, (byte)'_', (byte)'t', (byte)'c', (byte)'p',
+                       5, (byte)'l', (byte)'o', (byte)'c', (byte)'a', (byte)'l', 0);
+            // PTR type=12, class=1, ttl=120, rdlen=13: "Studio Mac" + ptr to offset 12 (0xC0 0x0C)
+            Send(resp, 0,12, 0,1, 0,0,0,120, 0,13);
+            int instanceOffset = (int)resp.Position;
+            Send(resp, 10, (byte)'S',(byte)'t',(byte)'u',(byte)'d',(byte)'i',(byte)'o',(byte)' ',(byte)'M',(byte)'a',(byte)'c',
+                       0xC0, 0x0C);
+            // Additional #1: SRV for instance (ptr to instanceOffset), port 5900 (0x17 0x0C), target "studio-mac.local"
+            Send(resp, 0xC0, (byte)instanceOffset, 0,33, 0,1, 0,0,0,120, 0,19);
+            Send(resp, 0,0, 0,0, 0x17, 0x0C);
+            int hostOffset = (int)resp.Position;
+            Send(resp, 10, (byte)'s',(byte)'t',(byte)'u',(byte)'d',(byte)'i',(byte)'o',(byte)'-',(byte)'m',(byte)'a',(byte)'c',
+                       0xC0, 22); // offset 22 is "\x05local\x00"
+            // Additional #2: A record for studio-mac.local -> 192.168.50.91
+            Send(resp, 0xC0, (byte)hostOffset, 0,1, 0,1, 0,0,0,120, 0,4, 192,168,50,91);
+            byte[] packet = resp.ToArray();
+
+            var discovery = new LanDiscovery();
+            Check(discovery.ParseResponse(packet, packet.Length), "Parse compressed mDNS PTR/SRV/A response");
+            var found = discovery.Snapshot();
+            Check(found.Count == 1 && found[0].Name == "Studio Mac" && found[0].Host == "studio-mac.local" &&
+                found[0].Address == "192.168.50.91" && found[0].Port == 5900 && found[0].Endpoint == "192.168.50.91:5900",
+                "Assemble discovered Mac endpoint");
+
+            // Self-referencing compression pointer loop must be rejected safely without hanging.
+            byte[] loopPacket = { 0,0, 0x84,0x00, 0,0, 0,1, 0,0, 0,0, 0xC0, 0x0C, 0,12, 0,1, 0,0,0,1, 0,0 };
+            Check(!discovery.ParseResponse(loopPacket, loopPacket.Length), "Reject mDNS compression pointer loop");
+
+            // UI integration: clicking a discovered Mac fills Host and Port.
+            shell.ShowDiscoveredMacs(found);
+            var lanItems = shell.Get<StackPanel>("LanItems");
+            Check(lanItems.Children.Count == 1 && shell.Get<TextBlock>("LanStatus").Text.Contains("1"),
+                "Populate discovered LAN Macs in popup");
+            ((Button)lanItems.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(shell.Get<TextBox>("Host").Text == "192.168.50.91" && shell.Get<TextBox>("Port").Text == "5900",
+                "Picking discovered Mac fills Host and Port");
+            shell.Get<TextBox>("Host").Text = "127.0.0.1";
+        }
+
+        static void CheckClipboardAndShortcuts()
+        {
+            // Clipboard encoding/decoding + oversized outbox packet handling.
+            byte[] asciiPkt = RfbClient.EncodeClipboardPacket("abc\r\ndef");
+            Check(asciiPkt != null && asciiPkt[0] == 6 && asciiPkt[7] == 7 &&
+                System.Text.Encoding.ASCII.GetString(asciiPkt, 8, 7) == "abc\ndef",
+                "ClientCutText normalizes CRLF to LF");
+            byte[] utf8Pkt = RfbClient.EncodeClipboardPacket("你好 Mac");
+            Check(utf8Pkt != null && RfbClient.DecodeClipboardBytes(new byte[] { 0xE4,0xBD,0xA0,0xE5,0xA5,0xBD }) == "你好",
+                "Clipboard UTF-8 encode and decode");
+            Check(RfbClient.DecodeClipboardBytes(new byte[] { 0xE9 }) == "é",
+                "Clipboard falls back to ISO-8859-1 for non-UTF-8 bytes");
+            Check(RfbClient.EncodeClipboardPacket(new string('a', RfbClient.MaxClipboardBytes + 1)) == null,
+                "Bound outbound clipboard payload");
+
+            var bigOutbox = new Outbox();
+            byte[] bigPayload = new byte[6000];
+            bigPayload[0] = 6;
+            bigPayload[5999] = 42;
+            bigOutbox.Push(bigPayload);
+            byte[] smallBatch = new byte[4096];
+            byte[] oversized;
+            int taken = bigOutbox.Take(smallBatch, out oversized);
+            Check(taken == 6000 && oversized != null && oversized[5999] == 42, "Outbox delivers oversized clipboard packets");
+            bigOutbox.Close();
+
+            // Horizontal wheel packet buttons: right=64 (button 7), left=32 (button 6).
+            byte[] hr = RfbClient.WheelPacket(10, 20, 0, 1, true);
+            byte[] hl = RfbClient.WheelPacket(10, 20, 0, -1, true);
+            Check(hr.Length == 12 && hr[1] == 64 && hr[7] == 0 && hl.Length == 12 && hl[1] == 32 && hl[7] == 0,
+                "Horizontal wheel emits RFB buttons 6 and 7");
+
+            // End-to-end TCP test for opt-in clipboard, SendChord, and HorizontalWheel.
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                var accept = listener.BeginAcceptTcpClient(null, null);
+                string receivedClip = null;
+                int frames = 0;
+                using (var client = new RfbClient(DisplayMode.Balanced))
+                using (var pass = new System.Security.SecureString())
+                {
+                    foreach (char c in "password") pass.AppendChar(c);
+                    client.Updated += () => { client.Frames.TryPresent(f => { frames++; return true; }); };
+                    client.ClipboardReceived += t => receivedClip = t;
+                    client.Start(Device.Parse("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port.ToString(), "", false),
+                        new VncLogin(pass));
+                    PumpUntil(() => accept.IsCompleted);
+                    using (var peer = listener.EndAcceptTcpClient(accept))
+                    {
+                        peer.NoDelay = true;
+                        peer.ReceiveTimeout = 4000;
+                        var stream = peer.GetStream();
+                        var wire = new Wire(stream);
+                        Send(stream, System.Text.Encoding.ASCII.GetBytes("RFB 003.008\n"));
+                        wire.Take(12);
+                        Send(stream, 1, 2); wire.Take(1);
+                        Send(stream, new byte[16]); wire.Take(16);
+                        Send(stream, 0,0,0,0); wire.Take(1);
+                        Send(stream, 0,2, 0,1); Send(stream, new byte[20]);
+                        wire.Take(20); wire.Take(2); wire.Take(wire.U16() * 4);
+                        wire.Take(10); // initial full request
+                        Send(stream, 0,0,0,1, 0,0,0,0,0,2,0,1, 0,0,0,0, 1,2,3,0, 4,5,6,0);
+                        wire.Take(10); // incremental request
+                        PumpUntil(() => frames == 1);
+
+                        // Disabled by default: ServerCutText is ignored and SendClipboard is a no-op.
+                        Check(!client.ClipboardEnabled, "Clipboard sync disabled by default");
+                        Send(stream, 3,0,0,0, 0,0,0,4, (byte)'n',(byte)'o',(byte)'p',(byte)'e');
+                        Send(stream, 0,0,0,1, 0,0,0,0,0,1,0,1, 0,0,0,0, 9,8,7,0);
+                        wire.Take(10);
+                        PumpUntil(() => frames == 2);
+                        Check(receivedClip == null, "Disabled clipboard ignores ServerCutText");
+
+                        // Enable clipboard -> receives ServerCutText and sends ClientCutText.
+                        client.ClipboardEnabled = true;
+                        byte[] zh = System.Text.Encoding.UTF8.GetBytes("复制测试");
+                        Send(stream, 3,0,0,0, 0,0,0,(byte)zh.Length);
+                        Send(stream, zh);
+                        PumpUntil(() => receivedClip == "复制测试");
+                        Check(receivedClip == "复制测试", "Enabled clipboard receives UTF-8 ServerCutText");
+
+                        client.SendClipboard("hi\r\nmac");
+                        Expect(wire, new byte[] { 6,0,0,0, 0,0,0,6, (byte)'h',(byte)'i',(byte)'\n',(byte)'m',(byte)'a',(byte)'c' },
+                            "Enabled clipboard sends normalized ClientCutText");
+
+                        // SendChord (Cmd+Space): down Cmd, down Space, up Space, up Cmd.
+                        client.SendChord(0xffeb, 32);
+                        Expect(wire, new byte[] {
+                            4,1,0,0,0,0,255,235,
+                            4,1,0,0,0,0,0,32,
+                            4,0,0,0,0,0,0,32,
+                            4,0,0,0,0,0,255,235
+                        }, "SendChord emits press and reverse-release key sequence");
+
+                        // HorizontalWheel right then left.
+                        client.HorizontalWheel(1, 0, 0, 1);
+                        client.HorizontalWheel(1, 0, 0, -1);
+                        Expect(wire, new byte[] {
+                            5,64,0,1,0,0, 5,0,0,1,0,0,
+                            5,32,0,1,0,0, 5,0,0,1,0,0
+                        }, "HorizontalWheel transmits buttons 7 and 6");
+                    }
                 }
             }
             finally { listener.Stop(); }

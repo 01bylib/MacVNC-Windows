@@ -1,4 +1,4 @@
-OK Render home
+﻿OK Render home
 OK Render compact
 OK Connection explains Mac needs no extra software
 OK Render guide
@@ -226,6 +226,24 @@ OK Fast flick keeps more than ten detents
 OK Bound extreme wheel events
 OK Wheel burst preserves coordinates and held buttons between motion barriers
 OK Largest wheel batch fits writer buffer
+OK mDNS unicast-response PTR query format
+OK Parse compressed mDNS PTR/SRV/A response
+OK Assemble discovered Mac endpoint
+OK Reject mDNS compression pointer loop
+OK Populate discovered LAN Macs in popup
+OK Picking discovered Mac fills Host and Port
+OK ClientCutText normalizes CRLF to LF
+OK Clipboard UTF-8 encode and decode
+OK Clipboard falls back to ISO-8859-1 for non-UTF-8 bytes
+OK Bound outbound clipboard payload
+OK Outbox delivers oversized clipboard packets
+OK Horizontal wheel emits RFB buttons 6 and 7
+OK Clipboard sync disabled by default
+OK Disabled clipboard ignores ServerCutText
+OK Enabled clipboard receives UTF-8 ServerCutText
+OK Enabled clipboard sends normalized ClientCutText
+OK SendChord emits press and reverse-release key sequence
+OK HorizontalWheel transmits buttons 7 and 6
 OK Negotiation 003.008
 OK Selected password type
 OK VNC authentication fixture
@@ -285,4 +303,4 @@ OK WPF BGR233 primary colors
 OK Odd-width BGR233 Zlib frame
 OK Indexed8 partial CopyRect
 OK Clear session metrics on disconnect economy
-PASS 287 checks
+PASS 305 checks

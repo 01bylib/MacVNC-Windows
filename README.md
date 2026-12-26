@@ -1,14 +1,14 @@
-# MacVNC 1.0.0 · Connect to a Mac from Windows
+# MacVNC 1.1.0 · Connect to a Mac from Windows
 
 **English** · [Simplified Chinese](README.zh-CN.md)
 
 **Nothing to install on the Mac. One portable EXE on Windows.** Turn on macOS Screen Sharing and sign in with your Mac account. MacVNC connects directly over your LAN without a separate host app, cloud relay or third-party account.
 
-[Download the Windows x64 EXE (about 501 KiB)](https://github.com/01bylib/MacVNC-Windows/releases/download/v1.0.0/MacVNC-1.0.0.exe) · [First connection](#first-connection) · [Build from source](#build-from-source) · [Design notes (Chinese)](docs/Design.md) · [Test results and SHA-256 (Chinese)](docs/Verification.md)
+[Releases (Windows x64 EXE)](https://github.com/01bylib/MacVNC-Windows/releases) · [First connection](#first-connection) · [Build from source](#build-from-source) · [Design notes (Chinese)](docs/Design.md) · [Test results and SHA-256 (Chinese)](docs/Verification.md)
 
 Requires Windows 10 or 11 x64 and .NET Framework 4.8 or a later 4.x runtime. Use a trusted LAN or managed VPN.
 
-MacVNC 1.0.0 uses Simplified Chinese. This guide translates the controls into English and shows where to find them on the [original connection screen](docs/home.png).
+MacVNC 1.1.0 uses Simplified Chinese. This guide translates the controls into English and shows where to find them on the [original connection screen](docs/home.png).
 
 ![English guide to the Mac address, port, account, and connection controls](docs/connection-guide.en.png)
 
@@ -26,7 +26,7 @@ Use Windows 10 or 11 (x64) with .NET Framework 4.8 or a later 4.x release. Open 
 
 ```powershell
 .\build.ps1
-.\dist\MacVNC-1.0.0.exe
+.\dist\MacVNC-1.1.0.exe
 ```
 
 The build script uses the C# compiler included with .NET Framework and produces a single executable. The repository excludes generated files in `dist`.
@@ -35,7 +35,7 @@ The build script uses the C# compiler included with .NET Framework and produces 
 
 1. On the Mac, install the latest security updates. Open **System Settings → General → Sharing**, turn on **Screen Sharing**, and click its info button. If you already use Remote Management, configure access there. macOS allows only one of these services at a time. See [Apple’s Screen Sharing guide](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac).
 2. Under **Allow access for**, make sure your Mac account has permission. **You don’t need a separate VNC password for the default login mode.** Use your Mac login password and preferably your [short account name](https://support.apple.com/guide/mac-help/if-you-forgot-your-user-or-account-name-mh35548/mac).
-3. On Windows, open `MacVNC-1.0.0.exe`. Enter the Mac’s IP address or hostname in **Mac address**, or use the second tab, **My Devices**, to select a saved address. Leave **Port** at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port.
+3. On Windows, open `MacVNC-1.1.0.exe`. Click **Scan LAN** above **Mac address** to discover Macs with Screen Sharing enabled on your local network via mDNS, enter an IP address or hostname manually, or use **My Devices** to select a saved address. Leave **Port** at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port.
 4. Fill in **Username** and **Login password** with your Mac credentials. Click the green **Connect** button at the bottom of the form.
 
 **Connection security** — Mac account mode uses Apple Remote Desktop authentication (ARD, security type 30). It encrypts the login credentials. It does not verify the server’s identity or encrypt subsequent screen updates and keystrokes. Connect only to trusted devices over trusted networks. Prefer a VPN or a verified encrypted tunnel. Never expose port 5900 directly to the internet.
@@ -59,15 +59,18 @@ Hover over the frame rate to see the encoding, decoded updates per second, and w
 
 | Task | How to do it |
 | --- | --- |
+| Discover Macs on LAN | Click **Scan LAN** above **Mac address** to send a one-shot mDNS query (`_rfb._tcp.local`) across active local network interfaces and pick a Mac directly. |
 | Save a Mac | Select **Save address** below the password field. The app saves the address after the first frame arrives. Use **My Devices** to add, edit or remove entries. |
 | View without controlling | Enable **View only** using the toggle to the right of the display menu or the toggle in the session toolbar. After turning it off, click the remote desktop to restore keyboard focus. |
-| Adjust scrolling | Click the wheel speed button (initially **4×**) in the toolbar to cycle through 1×, 2×, 4×, 6× and 8×. Each wheel notch sends four scroll steps by default. Small deltas from precision wheels accumulate. Distance depends on the Mac app. |
+| Sync text clipboard | Check **Clipboard** in the session toolbar to enable two-way text clipboard sync (off by default for privacy). |
+| Send Mac system shortcuts | Click **⌘ Shortcuts** in the toolbar to send shortcuts normally intercepted by Windows (`⌘ Space`, `⌘ Tab`, `⌘ W`, `⌘ Q`, `⌘ ⇧ 4`, `⌃ ⌘ Q`, `⌥ ⌘ Esc`). |
+| Adjust scrolling | Click the wheel speed button (initially **4×**) in the toolbar to cycle through 1×, 2×, 4×, 6× and 8×. Supports both vertical and horizontal scroll wheels (`WM_MOUSEHWHEEL`). Small deltas from precision wheels accumulate. Distance depends on the Mac app. |
 | Copy and paste within macOS | Use left Ctrl+C and left Ctrl+V. Left Ctrl maps to Command by default. Right Ctrl remains Control. Clear **Ctrl → ⌘** in the toolbar to disable the mapping. |
 | Use Option or type in Chinese | Alt maps to Option. The client assumes a US keyboard layout. For Chinese text, switch the input source on the Mac. |
 | Adjust the display | The desktop fits the window by default. Click **Actual size** next to the wheel speed button to view individual pixels and scroll around the desktop. |
-| Manage a session | F11 toggles full screen and keeps the toolbar visible. The red **Disconnect** button returns to the connection form. Esc cancels a pending connection. |
+| Manage a session | F11 toggles full screen and keeps the toolbar visible. The red **Disconnect** button returns to the connection form. Esc cancels a pending connection. TCP KeepAlive helps detect silent disconnects. |
 
-MacVNC stores device names, addresses, ports, and view-only preferences in `%LOCALAPPDATA%\MacVNC\devices.json`. It never saves usernames or passwords to that file. Each window connects to one Mac at a time. The client does not scan the network, reconnect in the background, or sync the Windows clipboard.
+MacVNC stores device names, addresses, ports, and view-only preferences in `%LOCALAPPDATA%\MacVNC\devices.json`. It never saves usernames or passwords to that file. Each window connects to one Mac at a time. Network discovery runs only when you click **Scan LAN**, and clipboard sync stays off unless you enable it in the toolbar.
 
 ## Troubleshooting
 

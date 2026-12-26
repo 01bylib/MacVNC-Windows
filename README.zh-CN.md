@@ -1,10 +1,10 @@
-# MacVNC 1.0.0 · 从 Windows 连接 Mac
+# MacVNC 1.1.0 · 从 Windows 连接 Mac
 
 [English](README.md) · **简体中文**
 
 **Mac 端免安装，Windows 端只需一个 EXE。** 在 Mac 上打开系统自带的「屏幕共享」，就能用 Mac 本机账户从 Windows 远程操作桌面。两台电脑通过局域网直连，无需常驻插件、云端中继或第三方账户。
 
-[下载 Windows x64 单文件版（约 501 KiB）](https://github.com/01bylib/MacVNC-Windows/releases/download/v1.0.0/MacVNC-1.0.0.exe) · [首次使用](#首次使用) · [从源码构建](#从源码构建) · [界面与技术设计](docs/Design.md) · [验证记录与 SHA-256](docs/Verification.md)
+[下载 Windows x64 单文件版](https://github.com/01bylib/MacVNC-Windows/releases) · [首次使用](#首次使用) · [从源码构建](#从源码构建) · [界面与技术设计](docs/Design.md) · [验证记录与 SHA-256](docs/Verification.md)
 
 适用于 Windows 10/11 x64，需要 .NET Framework 4.8 或更高的 4.x 运行时。请在可信局域网或受控 VPN 中使用。
 
@@ -24,7 +24,7 @@ MacVNC 通过标准 VNC（RFB）读取 macOS 内置屏幕共享服务发来的�
 
 ```powershell
 .\build.ps1
-.\dist\MacVNC-1.0.0.exe
+.\dist\MacVNC-1.1.0.exe
 ```
 
 构建脚本调用系统自带的 C# 编译器，生成单文件客户端。仓库只跟踪源码、测试、文档和资源，`dist` 中的构建产物不随源码提交。
@@ -33,7 +33,7 @@ MacVNC 通过标准 VNC（RFB）读取 macOS 内置屏幕共享服务发来的�
 
 1. 在已更新安全补丁的 Mac 上，打开「系统设置 → 通用 → 共享 → 屏幕共享」，点按信息按钮。若已使用「远程管理」，请在该项下设置。两项不能同时开启。参见 [Apple 屏幕共享设置](https://support.apple.com/zh-cn/guide/mac-help/mh11848/mac)。
 2. 在屏幕共享的「允许访问」列表中确认你的 Mac 账户有权限。**默认账户模式无需设置 VNC 专用密码**。使用平时登录这台 Mac 的用户名和登录密码。推荐使用本机账户短名称，参见 [Apple 账户名称说明](https://support.apple.com/zh-cn/guide/mac-help/mh35548/mac)。
-3. 在 Windows 上打开 `MacVNC-1.0.0.exe`。填写 Mac 的 IP 地址或主机名，保持[默认 TCP 端口 5900](https://support.apple.com/zh-cn/guide/mac-help/mchl67d5398b/27/mac/27)，填写用户名与登录密码后点击「连接」。已有设备地址可直接从「我的设备」中选取。
+3. 在 Windows 上打开 `MacVNC-1.1.0.exe`。可点击「Mac 地址」上方的 **「扫描局域网」** 自动发现同局域网已开启屏幕共享的 Mac，也可手动填写 IP/主机名或从「我的设备」中选取；保持[默认 TCP 端口 5900](https://support.apple.com/zh-cn/guide/mac-help/mchl67d5398b/27/mac/27)，填写用户名与登录密码后点击「连接」。
 
 **连接安全**　Mac 账户模式采用 Apple Remote Desktop 的 ARD 30 认证，仅对登录数据加密。该模式不能验证服务器身份，也不加密后续桌面和按键。仅在可信设备和网络间使用，优先通过受控 VPN 或已验证的加密隧道访问。切勿把 5900 映射到公网。
 
@@ -56,15 +56,18 @@ MacVNC 通过标准 VNC（RFB）读取 macOS 内置屏幕共享服务发来的�
 
 | 目标 | 操作 |
 | --- | --- |
+| 局域网自动发现 | 点击「Mac 地址」右侧的「扫描局域网」，通过 mDNS（`_rfb._tcp.local`）按需扫描同局域网内开启屏幕共享的 Mac，点选即填入地址与端口 |
 | 保存常用 Mac | 勾选「保存设备地址」，收到首帧后自动保存。也可在「我的设备」中添加、编辑和移除设备 |
 | 只看画面 | 在连接页或会话工具栏中开启「仅查看」。切回控制后点一下远程桌面可恢复键盘焦点 |
-| 调节滚动距离 | 点击工具栏「滚轮 4×」循环切换 1、2、4、6、8 倍。默认一格发送 4 次滚动。按应用手感调整，滚动行数由 Mac 端决定。支持累积高精度滚轮的小幅输入 |
+| 双向剪贴板同步 | 在工具栏勾选「剪贴板」即可在 Windows 与 Mac 间同步文本剪贴板（默认关闭以保护隐私） |
+| 发送 Mac 快捷键 | 点击工具栏「⌘ 快捷键」发送会被 Windows 拦截的系统组合键（`⌘ Space`、`⌘ Tab`、`⌘ W`、`⌘ Q`、`⌘ ⇧ 4`、`⌃ ⌘ Q`、`⌥ ⌘ Esc`） |
+| 调节滚动与横滚 | 点击工具栏「滚轮 4×」循环切换 1、2、4、6、8 倍，同时支持纵向和横向滚轮（`WM_MOUSEHWHEEL`），支持累积高精度滚轮的小幅输入 |
 | 复制与粘贴 | 在 Mac 内按左 Ctrl+C 或左 Ctrl+V。左 Ctrl 默认映射到 Command，右 Ctrl 保留 Control。可在工具栏取消「Ctrl → ⌘」映射 |
 | 使用 Option | 按 Alt。键位按美式布局处理，中文输入请在远端 Mac 上切换输入法 |
 | 显示比例 | 默认等比适应，点击「原始大小」后可拖动滚动条查看像素细节 |
-| 窗口管理 | F11 切换全屏，保留会话工具栏。「断开」返回表单。连接等待时按 Esc 可取消 |
+| 窗口管理 | F11 切换全屏，保留会话工具栏。「断开」返回表单。连接等待时按 Esc 可取消。已启用 TCP KeepAlive 更快检测静默断连 |
 
-保存的名称、地址、端口和查看偏好位于 `%LOCALAPPDATA%\MacVNC\devices.json`。用户名和密码不会写入文件。应用不扫描网络，不后台重连，也不同步 Windows 剪贴板。单个窗口同时连接一台 Mac。
+保存的名称、地址、端口和查看偏好位于 `%LOCALAPPDATA%\MacVNC\devices.json`。用户名和密码不会写入文件。局域网扫描仅在主动点击「扫描局域网」时触发，剪贴板同步默认关闭，不后台重连。单个窗口同时连接一台 Mac。
 
 ## 常见问题
 

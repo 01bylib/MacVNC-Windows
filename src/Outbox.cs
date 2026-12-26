@@ -37,10 +37,25 @@ namespace MacVNC
 
         public int Take(byte[] buffer)
         {
+            byte[] oversized;
+            return Take(buffer, out oversized);
+        }
+
+        public int Take(byte[] buffer, out byte[] oversized)
+        {
+            oversized = null;
             lock (messages)
             {
                 while (!closed && count == 0) Monitor.Wait(messages);
                 if (closed) return 0;
+                if (messages[start].Length > buffer.Length)
+                {
+                    oversized = messages[start];
+                    messages[start] = null;
+                    start = (start + 1) % messages.Length;
+                    count--;
+                    return oversized.Length;
+                }
                 int bytes = 0;
                 while (count > 0)
                 {
@@ -49,7 +64,7 @@ namespace MacVNC
                     Buffer.BlockCopy(packet, 0, buffer, bytes, packet.Length);
                     bytes += packet.Length;
                     messages[start] = null;
-                    start = (start+1) % messages.Length;
+                    start = (start + 1) % messages.Length;
                     count--;
                 }
                 return bytes;

@@ -33,6 +33,11 @@ namespace MacVNC
         public bool Continuous { get { return continuous; } }
         volatile bool hasRemoteCursor;
         public bool HasRemoteCursor { get { return hasRemoteCursor; } }
+        volatile bool clipboardEnabled;
+        public bool ClipboardEnabled { get { return clipboardEnabled; } set { clipboardEnabled = value; } }
+        public const int MaxClipboardBytes = 262144;
+        static readonly Encoding Latin1 = Encoding.GetEncoding(28591);
+        static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
         volatile bool dragging;
         volatile int dragGesture;
         bool cleanupArmed, dragBoundsValid;
@@ -47,6 +52,7 @@ namespace MacVNC
         string sendFailure;
         public event Action Updated;
         public event Action<RemoteCursor> CursorUpdated;
+        public event Action<string> ClipboardReceived;
         public event Action<string> Progress;
         public event Action<string> Ended;
 
@@ -97,7 +103,16 @@ namespace MacVNC
                             break;
                         case 150: ContinuousNotice(); break;
                         case 2: break; // Bell
-                        case 3: input.Take(3); input.SkipText(); break; // Never sync the local clipboard.
+                        case 3:
+                            input.Take(3);
+                            if (clipboardEnabled)
+                            {
+                                byte[] raw = input.ReadTextBytes(MaxClipboardBytes);
+                                if (raw != null && ClipboardReceived != null)
+                                    ClipboardReceived(DecodeClipboardBytes(raw));
+                            }
+                            else input.SkipText();
+                            break;
                         default: throw new InvalidDataException("收到不支持的 VNC 消息，已断开。");
                     }
                 }
@@ -155,7 +170,12 @@ namespace MacVNC
                     var ar = client.BeginConnect(ip, d.Port, null, null);
                     using (var wait = ar.AsyncWaitHandle)
                     {
-                        if (wait.WaitOne(Math.Min(left, 4500))) { client.EndConnect(ar); return; }
+                        if (wait.WaitOne(Math.Min(left, 4500)))
+                        {
+                            client.EndConnect(ar);
+                            EnableKeepAlive(client.Client);
+                            return;
+                        }
                     }
                     last = new TimeoutException();
                 }
@@ -456,34 +476,96 @@ namespace MacVNC
 
         // Even a fast flick occupies a single slot in the bounded outbox.
         // One press/release pair per step, retaining any physical button state.
+        static void EnableKeepAlive(Socket socket)
+        {
+            try
+            {
+                socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+                byte[] config = new byte[12];
+                BitConverter.GetBytes(1u).CopyTo(config, 0);
+                BitConverter.GetBytes(30000u).CopyTo(config, 4);
+                BitConverter.GetBytes(5000u).CopyTo(config, 8);
+                socket.IOControl(IOControlCode.KeepAliveValues, config, null);
+            }
+            catch { }
+        }
+
         internal const int MaxWheelSteps = 256;
-        internal static byte[] WheelPacket(int x, int y, byte buttons, int steps)
+        internal static byte[] WheelPacket(int x, int y, byte buttons, int steps, bool horizontal = false)
         {
             if (steps == 0 || steps < -MaxWheelSteps || steps > MaxWheelSteps)
                 throw new ArgumentOutOfRangeException("steps");
             var packet = new byte[12 * Math.Abs(steps)];
-            byte pressed = (byte)(buttons | (steps > 0 ? 8 : 16));
+            byte bit = horizontal ? (byte)(steps > 0 ? 64 : 32) : (byte)(steps > 0 ? 8 : 16);
+            byte pressed = (byte)(buttons | bit);
             for (int offset = 0; offset < packet.Length; offset += 6)
             {
                 packet[offset] = 5;
-                packet[offset+1] = offset % 12 == 0 ? pressed : buttons;
-                packet[offset+2] = (byte)(x >> 8);
-                packet[offset+3] = (byte)x;
-                packet[offset+4] = (byte)(y >> 8);
-                packet[offset+5] = (byte)y;
+                packet[offset + 1] = offset % 12 == 0 ? pressed : buttons;
+                packet[offset + 2] = (byte)(x >> 8);
+                packet[offset + 3] = (byte)x;
+                packet[offset + 4] = (byte)(y >> 8);
+                packet[offset + 5] = (byte)y;
             }
             return packet;
         }
 
         public void Wheel(int x, int y, byte buttons, int steps)
         {
-            if (steps != 0) Enqueue(WheelPacket(x, y, buttons, steps));
+            if (steps != 0) Enqueue(WheelPacket(x, y, buttons, steps, false));
+        }
+
+        public void HorizontalWheel(int x, int y, byte buttons, int steps)
+        {
+            if (steps != 0) Enqueue(WheelPacket(x, y, buttons, steps, true));
         }
 
         public void Key(uint symbol, bool down)
         {
             Enqueue(new byte[] { 4, (byte)(down ? 1 : 0), 0,0, (byte)(symbol >> 24),
                 (byte)(symbol >> 16), (byte)(symbol >> 8), (byte)symbol });
+        }
+
+        public void SendChord(params uint[] symbols)
+        {
+            if (symbols == null || symbols.Length == 0) return;
+            for (int i = 0; i < symbols.Length; ++i) Key(symbols[i], true);
+            for (int i = symbols.Length - 1; i >= 0; --i) Key(symbols[i], false);
+        }
+
+        internal static string DecodeClipboardBytes(byte[] raw)
+        {
+            if (raw == null || raw.Length == 0) return "";
+            try { return StrictUtf8.GetString(raw); }
+            catch (DecoderFallbackException) { return Latin1.GetString(raw); }
+        }
+
+        internal static byte[] EncodeClipboardPacket(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            string normalized = text.Replace("\r\n", "\n");
+            bool fitsLatin1 = true;
+            for (int i = 0; i < normalized.Length; ++i)
+            {
+                if (normalized[i] > 0xFF) { fitsLatin1 = false; break; }
+            }
+            byte[] payload = (fitsLatin1 ? Latin1 : Encoding.UTF8).GetBytes(normalized);
+            if (payload.Length == 0 || payload.Length > MaxClipboardBytes) return null;
+            byte[] packet = new byte[8 + payload.Length];
+            packet[0] = 6;
+            packet[4] = (byte)(payload.Length >> 24);
+            packet[5] = (byte)(payload.Length >> 16);
+            packet[6] = (byte)(payload.Length >> 8);
+            packet[7] = (byte)payload.Length;
+            Buffer.BlockCopy(payload, 0, packet, 8, payload.Length);
+            return packet;
+        }
+
+        public void SendClipboard(string text)
+        {
+            if (closed || !clipboardEnabled) return;
+            byte[] packet = EncodeClipboardPacket(text);
+            if (packet != null) Enqueue(packet);
         }
 
         void Enqueue(byte[] data, bool motion = false)
@@ -498,8 +580,13 @@ namespace MacVNC
             try
             {
                 byte[] batch = new byte[4096];
+                byte[] oversized;
                 int n;
-                while ((n = output.Take(batch)) != 0) network.Write(batch, 0, n);
+                while ((n = output.Take(batch, out oversized)) != 0)
+                {
+                    if (oversized != null) network.Write(oversized, 0, oversized.Length);
+                    else network.Write(batch, 0, n);
+                }
             }
             catch (Exception) { Dispose(); }
         }

@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Input;
@@ -12,7 +15,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("MacVNC")]
 [assembly: AssemblyDescription("Windows 远程桌面客户端")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacVNC
@@ -35,6 +38,7 @@ namespace MacVNC
         string previous;
         RfbClient session;
         FramePacer pacer;
+        int lanScanId;
         TextBox host, port, alias, username;
         PasswordBox password;
         CheckBox remember, readOnly;
@@ -65,7 +69,7 @@ namespace MacVNC
 
         public Shell(string path)
         {
-            Title = "MacVNC 1.0.0";
+            Title = "MacVNC 1.1.0";
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = Math.Min(1060, SystemParameters.WorkArea.Width);
             Height = Math.Min(704, SystemParameters.WorkArea.Height);
@@ -111,6 +115,8 @@ namespace MacVNC
             On("Min", () => WindowState = WindowState.Minimized);
             On("Max", Maximize);
             On("SwitchLogin", () => SetLoginMode(!legacy));
+            On("ScanLan", StartLanScan);
+            On("RescanLan", StartLanScan);
             On("Guide", Guide);
             On("Explain", Guide);
             On("Back", Back);
@@ -129,6 +135,8 @@ namespace MacVNC
             SizeChanged += delegate { Layout(ActualWidth, ActualHeight); };
             Closed += delegate
             {
+                Interlocked.Increment(ref lanScanId);
+                DisposeWindowHooks();
                 StopPacing();
                 statsTimer.Stop();
                 moveFlushTimer.Stop();
@@ -137,7 +145,10 @@ namespace MacVNC
             };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
-                if (page == "Viewer" || e.Key != Key.Escape || Get<ComboBox>("Quality").IsDropDownOpen) return;
+                if (e.Key != Key.Escape) return;
+                if (Get<Popup>("LanPopup").IsOpen) { Get<Popup>("LanPopup").IsOpen = false; e.Handled = true; return; }
+                if (Get<Popup>("ShortcutPopup").IsOpen) { Get<Popup>("ShortcutPopup").IsOpen = false; e.Handled = true; return; }
+                if (page == "Viewer" || Get<ComboBox>("Quality").IsDropDownOpen) return;
                 if (page == "Pending") EndSession("");
                 else if (page == "Help") Back();
                 else if (editMode) Library();
@@ -157,7 +168,7 @@ namespace MacVNC
             Get<Grid>("Home").ColumnDefinitions[0].Width = new GridLength(art);
             ShowPart("Art", art > 0);
             Get<Grid>("Panel").Margin = new Thickness(w < 970 ? 26 : 38, 0, w < 970 ? 26 : 38, 0);
-            double barScale = Math.Min(1, width / 925);
+            double barScale = Math.Min(1, width / 1110);
             Get<Grid>("Bar").LayoutTransform = new ScaleTransform(barScale, barScale);
         }
 
@@ -170,6 +181,8 @@ namespace MacVNC
         public void Page(string next)
         {
             page = next;
+            Get<Popup>("LanPopup").IsOpen = false;
+            Get<Popup>("ShortcutPopup").IsOpen = false;
             ShowPart("Home", next != "Viewer");
             foreach (string p in new [] { "Form", "Pending", "Library", "Help", "Viewer" })
                 ShowPart(p, p == next);
@@ -284,6 +297,93 @@ namespace MacVNC
             }
         }
 
+        void StartLanScan()
+        {
+            int token = Interlocked.Increment(ref lanScanId);
+            var popup = Get<Popup>("LanPopup");
+            var items = Get<StackPanel>("LanItems");
+            var rescan = Get<Button>("RescanLan");
+            items.Children.Clear();
+            LabelText("LanStatus", "正在扫描局域网中的 Mac…");
+            rescan.IsEnabled = false;
+            popup.IsOpen = true;
+            new Thread(() =>
+            {
+                List<DiscoveredMac> found;
+                try { found = LanDiscovery.Scan(1500, () => Volatile.Read(ref lanScanId) != token); }
+                catch { found = new List<DiscoveredMac>(); }
+                if (Volatile.Read(ref lanScanId) != token) return;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (Volatile.Read(ref lanScanId) != token) return;
+                    rescan.IsEnabled = true;
+                    ShowDiscoveredMacs(found);
+                }));
+            }) { IsBackground = true, Name = "LAN discovery" }.Start();
+        }
+
+        internal void ShowDiscoveredMacs(IList<DiscoveredMac> found)
+        {
+            var items = Get<StackPanel>("LanItems");
+            items.Children.Clear();
+            if (found == null || found.Count == 0)
+            {
+                LabelText("LanStatus", "未发现开启屏幕共享的 Mac");
+                items.Children.Add(new TextBlock
+                {
+                    Text = "请确认 Mac 与本机在同一局域网，并已在「系统设置 → 通用 → 共享」开启屏幕共享。",
+                    Foreground = (Brush)Root.Resources["Muted"],
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(6, 2, 6, 4)
+                });
+                return;
+            }
+            LabelText("LanStatus", "发现 " + found.Count + " 台局域网 Mac");
+            foreach (DiscoveredMac mac in found)
+            {
+                DiscoveredMac picked = mac;
+                var info = new StackPanel();
+                info.Children.Add(new TextBlock
+                {
+                    Text = picked.Name,
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    FontSize = 14,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                string detail = picked.Endpoint;
+                if (!string.IsNullOrEmpty(picked.Host) && !detail.StartsWith(picked.Host, StringComparison.OrdinalIgnoreCase))
+                    detail += "  ·  " + picked.Host;
+                info.Children.Add(new TextBlock
+                {
+                    Text = detail,
+                    Foreground = (Brush)Root.Resources["Muted"],
+                    FontSize = 12,
+                    Margin = new Thickness(0, 2, 0, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                var pick = new Button
+                {
+                    Content = info,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(0, 2, 0, 0)
+                };
+                pick.Click += delegate
+                {
+                    host.Text = string.IsNullOrEmpty(picked.Address) ? picked.Host : picked.Address;
+                    port.Text = picked.Port.ToString();
+                    if (editMode && string.IsNullOrWhiteSpace(alias.Text)) alias.Text = picked.Name;
+                    Get<Popup>("LanPopup").IsOpen = false;
+                    if (editMode) alias.Focus();
+                    else if (!legacy) username.Focus();
+                    else password.Focus();
+                };
+                items.Children.Add(pick);
+            }
+        }
+
         string saveWarning;
         void Submit()
         {
@@ -323,6 +423,7 @@ namespace MacVNC
             LabelText("Target", d.Address);
             Page("Pending");
             var current = new RfbClient((DisplayMode)Get<ComboBox>("Quality").SelectedIndex);
+            current.ClipboardEnabled = clipboardSync.IsChecked == true;
             session = current;
             current.Progress += message => Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -350,6 +451,10 @@ namespace MacVNC
             current.CursorUpdated += cursor => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
             {
                 if (session == current) ApplyRemoteCursor(cursor);
+            }));
+            current.ClipboardReceived += text => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (session == current) ApplyRemoteClipboard(text);
             }));
             current.Ended += message => Dispatcher.BeginInvoke(new Action(() =>
             {

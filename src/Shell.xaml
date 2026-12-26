@@ -276,8 +276,18 @@
           <Grid x:Name="Destination" Margin="0,21,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="94"/></Grid.ColumnDefinitions>
             <StackPanel>
-              <TextBlock Text="Mac 地址" Style="{StaticResource Label}"/>
-              <Border Style="{StaticResource Field}">
+              <Grid Margin="0,0,0,9">
+                <TextBlock Text="Mac 地址" Foreground="#D9E1EB" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Button x:Name="ScanLan" HorizontalAlignment="Right" Padding="6,2" Margin="0,-2,-4,-2" FontSize="12"
+                        Foreground="{StaticResource Mint}" ToolTip="扫描同一局域网中已开启屏幕共享的 Mac"
+                        AutomationProperties.Name="扫描局域网">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Width="14" Height="14" StrokeThickness="1.6" Data="M2.5,8.5 A8.5,8.5 0 0 1 17.5,8.5 M5.5,11.5 A4.8,4.8 0 0 1 14.5,11.5 M10,14.5 L10,14.6"/>
+                    <TextBlock Text="扫描局域网" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+              </Grid>
+              <Border x:Name="HostField" Style="{StaticResource Field}">
                 <Grid>
                   <Path Stroke="#97A6BB" HorizontalAlignment="Left"
                     Data="M3,3.5 H17 Q18.5,3.5 18.5,5 V13 Q18.5,14.5 17,14.5 H3 Q1.5,14.5 1.5,13 V5 Q1.5,3.5 3,3.5 Z M10,15 V18 M6.5,18 H13.5"/>
@@ -285,6 +295,18 @@
                   <TextBlock x:Name="HostHint" Text="IP 地址或主机名" Margin="32,0,0,0" Style="{StaticResource Hint}"/>
                 </Grid>
               </Border>
+              <Popup x:Name="LanPopup" PlacementTarget="{Binding ElementName=HostField}" Placement="Bottom"
+                     VerticalOffset="6" StaysOpen="False" AllowsTransparency="True">
+                <Border Background="#192331" BorderBrush="#394C60" BorderThickness="1" CornerRadius="10" Padding="8" Width="320">
+                  <StackPanel>
+                    <Grid Margin="6,2,2,6">
+                      <TextBlock x:Name="LanStatus" Text="正在扫描局域网中的 Mac…" FontSize="12" Foreground="#B9C8DB" VerticalAlignment="Center"/>
+                      <Button x:Name="RescanLan" HorizontalAlignment="Right" Content="重新扫描" FontSize="12" Padding="8,3" Foreground="{StaticResource Mint}"/>
+                    </Grid>
+                    <StackPanel x:Name="LanItems"/>
+                  </StackPanel>
+                </Border>
+              </Popup>
             </StackPanel>
             <StackPanel Grid.Column="2">
               <TextBlock Text="端口" Style="{StaticResource Label}"/>
@@ -476,8 +498,40 @@
           </StackPanel>
         </Grid>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-          <CheckBox x:Name="Watch" Style="{StaticResource Toggle}" Content="仅查看" Margin="0,0,21,0"/>
-          <CheckBox x:Name="Command" Content="Ctrl → ⌘" IsChecked="True" ToolTip="将左 Ctrl 映射到 Mac 的 Command，右 Ctrl 始终保留" Margin="0,0,16,0"/>
+          <CheckBox x:Name="Watch" Style="{StaticResource Toggle}" Content="仅查看" Margin="0,0,16,0"/>
+          <CheckBox x:Name="Command" Content="Ctrl → ⌘" IsChecked="True" ToolTip="将左 Ctrl 映射到 Mac 的 Command，右 Ctrl 始终保留" Margin="0,0,14,0"/>
+          <CheckBox x:Name="ClipboardSync" Content="剪贴板" IsChecked="False" ToolTip="双向同步文本剪贴板（默认关闭以保护隐私）" Margin="0,0,12,0"/>
+          <Grid Margin="0,0,4,0">
+            <Button x:Name="Shortcuts" Content="⌘ 快捷键" ToolTip="向 Mac 发送会被 Windows 拦截的常用系统组合键" AutomationProperties.Name="发送 Mac 快捷键"/>
+            <Popup x:Name="ShortcutPopup" PlacementTarget="{Binding ElementName=Shortcuts}" Placement="Bottom"
+                   VerticalOffset="6" StaysOpen="False" AllowsTransparency="True">
+              <Border Background="#192331" BorderBrush="#394C60" BorderThickness="1" CornerRadius="10" Padding="5" Width="210">
+                <StackPanel>
+                  <Button x:Name="ShortcutSpotlight" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="聚焦搜索" Foreground="White"/><TextBlock Text="⌘ Space" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ShortcutSwitchApp" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="切换应用" Foreground="White"/><TextBlock Text="⌘ Tab" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ShortcutCloseWindow" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="关闭窗口" Foreground="White"/><TextBlock Text="⌘ W" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ShortcutQuitApp" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="退出应用" Foreground="White"/><TextBlock Text="⌘ Q" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ShortcutScreenshot" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="区域截屏" Foreground="White"/><TextBlock Text="⌘ ⇧ 4" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ShortcutLock" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="锁定屏幕" Foreground="White"/><TextBlock Text="⌃ ⌘ Q" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ShortcutForceQuit" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="强制退出" Foreground="White"/><TextBlock Text="⌥ ⌘ Esc" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                </StackPanel>
+              </Border>
+            </Popup>
+          </Grid>
           <Button x:Name="WheelSpeed" Content="滚轮 4×" MinWidth="75" Margin="0,0,4,0"
                   AutomationProperties.Name="滚轮速度" ToolTip="点击切换每格滚动次数 1 / 2 / 4 / 6 / 8，默认 4 倍"/>
           <Button x:Name="Scale" Content="原始大小" ToolTip="切换适应窗口与原始像素"/>

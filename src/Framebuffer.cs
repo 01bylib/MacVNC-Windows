@@ -108,11 +108,29 @@ namespace MacVNC
         {
             int n = I32();
             if (n < 0 || n > 4194304) throw new InvalidDataException("远端消息过长。");
-            var buffer = new byte[Math.Min(n, 8192)];
+            SkipBytes(n);
+        }
+
+        public byte[] ReadTextBytes(int maxBytes)
+        {
+            int n = I32();
+            if (n < 0 || n > 4194304) throw new InvalidDataException("远端消息过长。");
+            if (n == 0) return new byte[0];
+            if (n > maxBytes)
+            {
+                SkipBytes(n);
+                return null;
+            }
+            return Take(n);
+        }
+
+        void SkipBytes(int n)
+        {
+            var discard = new byte[Math.Min(n, 8192)];
             while (n > 0)
             {
-                int part = Math.Min(n, buffer.Length);
-                Read(buffer, 0, part);
+                int part = Math.Min(n, discard.Length);
+                Read(discard, 0, part);
                 n -= part;
             }
         }
