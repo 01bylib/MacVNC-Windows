@@ -244,6 +244,31 @@ OK Enabled clipboard receives UTF-8 ServerCutText
 OK Enabled clipboard sends normalized ClientCutText
 OK SendChord emits press and reverse-release key sequence
 OK HorizontalWheel transmits buttons 7 and 6
+OK DPAPI vault persists encrypted file
+OK DPAPI vault contains no plaintext credentials
+OK DPAPI vault decrypts saved credential
+OK DPAPI vault preserves UTF-8 secret
+OK DPAPI vault purges deleted device credentials
+OK Sharp scaling enabled by default
+OK Toggle scaling to smooth bilinear
+OK Toggle scaling back to sharp
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Share existing session
+OK RGB565 negotiated
+OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
+OK Initial frame request
+OK Next request received before pixel payload
+OK Connected initially in Smooth mode
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Share existing session
+OK Requested BGR32
+OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
+OK Initial frame request
+OK Live in-session mode switch reconnected to Balanced 32-bit without password prompt
 OK Negotiation 003.008
 OK Selected password type
 OK VNC authentication fixture
@@ -303,4 +328,4 @@ OK WPF BGR233 primary colors
 OK Odd-width BGR233 Zlib frame
 OK Indexed8 partial CopyRect
 OK Clear session metrics on disconnect economy
-PASS 305 checks
+PASS 330 checks

@@ -32,7 +32,7 @@ namespace MacVNC
     internal sealed partial class Shell
     {
         readonly Dictionary<Key, uint> down = new Dictionary<Key, uint>();
-        bool fullscreen, actualPixels;
+        bool fullscreen, actualPixels, sharpScaling = true;
         WindowState restoreState;
         Image screen;
         ScrollViewer viewport;
@@ -95,6 +95,18 @@ namespace MacVNC
             On("ShortcutScreenshot", () => SendShortcut(0xffeb, 0xffe1, '4'));
             On("ShortcutLock", () => SendShortcut(0xffe3, 0xffeb, 'q'));
             On("ShortcutForceQuit", () => SendShortcut(0xffe7, 0xffeb, 0xff1b));
+            On("ModeSwitch", () => { if (session != null && activeAuth != null) Get<Popup>("ModePopup").IsOpen = !Get<Popup>("ModePopup").IsOpen; });
+            On("ModeSmooth", () => SwitchMode(DisplayMode.Smooth));
+            On("ModeBalanced", () => SwitchMode(DisplayMode.Balanced));
+            On("ModeEconomy", () => SwitchMode(DisplayMode.Economy));
+            On("ModeCompatible", () => SwitchMode(DisplayMode.Compatible));
+            On("SharpScale", () =>
+            {
+                sharpScaling = !sharpScaling;
+                RenderOptions.SetBitmapScalingMode(screen, sharpScaling ? BitmapScalingMode.HighQuality : BitmapScalingMode.LowQuality);
+                Get<Button>("SharpScale").Content = sharpScaling ? "清晰" : "平滑";
+                screen.Focus();
+            });
             SourceInitialized += delegate
             {
                 hwndSource = PresentationSource.FromVisual(this) as HwndSource;
@@ -219,6 +231,11 @@ namespace MacVNC
             if (!writable) Get<Popup>("ShortcutPopup").IsOpen = false;
         }
 
+        void UpdateModeButton(DisplayMode mode)
+        {
+            Get<Button>("ModeSwitch").Content = ModeLabel(mode) + " ▾";
+        }
+
         void DisposeWindowHooks()
         {
             if (hwndSource == null) return;
@@ -299,6 +316,7 @@ namespace MacVNC
             Page("Viewer");
             UpdateScreenCursor();
             UpdateControlButtons();
+            UpdateModeButton(session == null ? DisplayMode.Smooth : session.Mode);
             StretchScreen();
             screen.Focus();
         }
@@ -443,6 +461,7 @@ namespace MacVNC
             lastDrag = null;
             lastRemoteClipboard = null;
             Get<Popup>("ShortcutPopup").IsOpen = false;
+            Get<Popup>("ModePopup").IsOpen = false;
             ClearRemoteCursor();
             if (fullscreen) Fullscreen();
             screen.Source = null;

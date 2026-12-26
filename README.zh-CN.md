@@ -1,4 +1,4 @@
-# MacVNC 1.1.0 · 从 Windows 连接 Mac
+# MacVNC 1.2.0 · 从 Windows 连接 Mac
 
 [English](README.md) · **简体中文**
 
@@ -24,7 +24,7 @@ MacVNC 通过标准 VNC（RFB）读取 macOS 内置屏幕共享服务发来的�
 
 ```powershell
 .\build.ps1
-.\dist\MacVNC-1.1.0.exe
+.\dist\MacVNC-1.2.0.exe
 ```
 
 构建脚本调用系统自带的 C# 编译器，生成单文件客户端。仓库只跟踪源码、测试、文档和资源，`dist` 中的构建产物不随源码提交。
@@ -33,7 +33,7 @@ MacVNC 通过标准 VNC（RFB）读取 macOS 内置屏幕共享服务发来的�
 
 1. 在已更新安全补丁的 Mac 上，打开「系统设置 → 通用 → 共享 → 屏幕共享」，点按信息按钮。若已使用「远程管理」，请在该项下设置。两项不能同时开启。参见 [Apple 屏幕共享设置](https://support.apple.com/zh-cn/guide/mac-help/mh11848/mac)。
 2. 在屏幕共享的「允许访问」列表中确认你的 Mac 账户有权限。**默认账户模式无需设置 VNC 专用密码**。使用平时登录这台 Mac 的用户名和登录密码。推荐使用本机账户短名称，参见 [Apple 账户名称说明](https://support.apple.com/zh-cn/guide/mac-help/mh35548/mac)。
-3. 在 Windows 上打开 `MacVNC-1.1.0.exe`。可点击「Mac 地址」上方的 **「扫描局域网」** 自动发现同局域网已开启屏幕共享的 Mac，也可手动填写 IP/主机名或从「我的设备」中选取；保持[默认 TCP 端口 5900](https://support.apple.com/zh-cn/guide/mac-help/mchl67d5398b/27/mac/27)，填写用户名与登录密码后点击「连接」。
+3. 在 Windows 上打开 `MacVNC-1.2.0.exe`。可点击「Mac 地址」上方的 **「扫描局域网」** 自动发现同局域网已开启屏幕共享的 Mac，也可手动填写 IP/主机名或从「我的设备」中选取；保持[默认 TCP 端口 5900](https://support.apple.com/zh-cn/guide/mac-help/mchl67d5398b/27/mac/27)，填写用户名与登录密码后点击「连接」。
 
 **连接安全**　Mac 账户模式采用 Apple Remote Desktop 的 ARD 30 认证，仅对登录数据加密。该模式不能验证服务器身份，也不加密后续桌面和按键。仅在可信设备和网络间使用，优先通过受控 VPN 或已验证的加密隧道访问。切勿把 5900 映射到公网。
 
@@ -64,10 +64,11 @@ MacVNC 通过标准 VNC（RFB）读取 macOS 内置屏幕共享服务发来的�
 | 调节滚动与横滚 | 点击工具栏「滚轮 4×」循环切换 1、2、4、6、8 倍，同时支持纵向和横向滚轮（`WM_MOUSEHWHEEL`），支持累积高精度滚轮的小幅输入 |
 | 复制与粘贴 | 在 Mac 内按左 Ctrl+C 或左 Ctrl+V。左 Ctrl 默认映射到 Command，右 Ctrl 保留 Control。可在工具栏取消「Ctrl → ⌘」映射 |
 | 使用 Option | 按 Alt。键位按美式布局处理，中文输入请在远端 Mac 上切换输入法 |
-| 显示比例 | 默认等比适应，点击「原始大小」后可拖动滚动条查看像素细节 |
+| 会话内切换模式 | 点击工具栏「流畅 ▾」菜单即可在流畅、均衡、省流、兼容间无缝重连切换，无需重输密码 |
+| 清晰度与显示比例 | 点击工具栏「清晰 / 平滑」切换高质量文字缩放与双线性缩放；点击「原始大小」可 1:1 查看像素细节 |
 | 窗口管理 | F11 切换全屏，保留会话工具栏。「断开」返回表单。连接等待时按 Esc 可取消。已启用 TCP KeepAlive 更快检测静默断连 |
 
-保存的名称、地址、端口和查看偏好位于 `%LOCALAPPDATA%\MacVNC\devices.json`。用户名和密码不会写入文件。局域网扫描仅在主动点击「扫描局域网」时触发，剪贴板同步默认关闭，不后台重连。单个窗口同时连接一台 Mac。
+保存的名称、地址、端口和查看偏好位于 `%LOCALAPPDATA%\MacVNC\devices.json`，绝不写入明文密码。仅当主动勾选「记住密码」时，才通过 Windows DPAPI（仅限当前本机账户）加密存入独立的 `devices.credentials.dat`；取消勾选或移除设备时自动清除。局域网扫描仅在主动点击「扫描局域网」时触发，剪贴板同步默认关闭，不后台重连。单个窗口同时连接一台 Mac。
 
 ## 常见问题
 

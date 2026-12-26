@@ -24,6 +24,7 @@
     <Reference Include="System.Core"/>
     <Reference Include="System.Xml"/>
     <Reference Include="System.Runtime.Serialization"/>
+    <Reference Include="System.Security"/>
     <Reference Include="System.Xaml"/>
     <Reference Include="WindowsBase"/>
     <Reference Include="PresentationCore"/>
@@ -35,6 +36,7 @@
     <Compile Include="src\Login.cs"/>
     <Compile Include="src\Framebuffer.cs"/>
     <Compile Include="src\Compression.cs"/>
+    <Compile Include="src\CredentialVault.cs"/>
     <Compile Include="src\FrameDelivery.cs"/>
     <Compile Include="src\FramePacer.cs"/>
     <Compile Include="src\LanDiscovery.cs"/>

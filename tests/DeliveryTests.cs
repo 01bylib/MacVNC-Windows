@@ -94,6 +94,7 @@ namespace MacVNC
             CheckWheel();
             CheckLanDiscovery();
             CheckClipboardAndShortcuts();
+            CheckVaultScalingAndModeSwitch();
             CheckMode("continuous",0);
             CheckMode("smooth",1);
             CheckMode("compatible",2);
@@ -714,6 +715,86 @@ namespace MacVNC
                             5,64,0,1,0,0, 5,0,0,1,0,0,
                             5,32,0,1,0,0, 5,0,0,1,0,0
                         }, "HorizontalWheel transmits buttons 7 and 6");
+                    }
+                }
+            }
+            finally { listener.Stop(); }
+        }
+
+        static void CheckVaultScalingAndModeSwitch()
+        {
+            // DPAPI credential vault round trip and ciphertext verification.
+            string vaultPath = Path.GetFullPath(Path.Combine("build", Guid.NewGuid().ToString("N") + ".credentials.dat"));
+            try
+            {
+                var testVault = new CredentialVault(vaultPath);
+                using (var sec = new System.Security.SecureString())
+                {
+                    foreach (char c in "Secret-密码99!") sec.AppendChar(c);
+                    testVault.Save("192.168.50.91:5900", false, "alex", sec);
+                }
+                Check(File.Exists(vaultPath) && testVault.HasAny("192.168.50.91:5900"), "DPAPI vault persists encrypted file");
+                string rawDisk = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(vaultPath));
+                Check(!rawDisk.Contains("Secret-") && !rawDisk.Contains("alex"), "DPAPI vault contains no plaintext credentials");
+                string loadedUser;
+                System.Security.SecureString loadedSecret;
+                Check(testVault.TryLoad("192.168.50.91:5900", false, out loadedUser, out loadedSecret), "DPAPI vault decrypts saved credential");
+                using (loadedSecret)
+                    Check(loadedUser == "alex" && CredentialVault.FromSecureString(loadedSecret) == "Secret-密码99!",
+                        "DPAPI vault preserves UTF-8 secret");
+                testVault.RemoveAll("192.168.50.91:5900");
+                Check(!testVault.HasAny("192.168.50.91:5900") && !File.Exists(vaultPath), "DPAPI vault purges deleted device credentials");
+            }
+            finally { if (File.Exists(vaultPath)) File.Delete(vaultPath); }
+
+            // Sharp vs smooth scaling toggle.
+            var screenEl = shell.Get<Image>("Screen");
+            Check(RenderOptions.GetBitmapScalingMode(screenEl) == BitmapScalingMode.HighQuality, "Sharp scaling enabled by default");
+            Click("SharpScale");
+            Check(RenderOptions.GetBitmapScalingMode(screenEl) == BitmapScalingMode.LowQuality &&
+                shell.Get<Button>("SharpScale").Content.ToString() == "平滑", "Toggle scaling to smooth bilinear");
+            Click("SharpScale");
+            Check(RenderOptions.GetBitmapScalingMode(screenEl) == BitmapScalingMode.HighQuality &&
+                shell.Get<Button>("SharpScale").Content.ToString() == "清晰", "Toggle scaling back to sharp");
+
+            // End-to-end live mode switch inside Viewer (Smooth 16-bit -> Balanced 32-bit without re-entering password).
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                var accept1 = listener.BeginAcceptTcpClient(null, null);
+                shell.Get<ComboBox>("Quality").SelectedIndex = 1; // Smooth
+                shell.Get<TextBox>("Port").Text = ((IPEndPoint)listener.LocalEndpoint).Port.ToString();
+                shell.Get<PasswordBox>("Secret").Password = "password";
+                shell.Get<CheckBox>("Remember").IsChecked = false;
+                shell.Get<CheckBox>("RememberSecret").IsChecked = false;
+                Click("Connect");
+                PumpUntil(() => accept1.IsCompleted);
+                using (var peer1 = listener.EndAcceptTcpClient(accept1))
+                {
+                    peer1.ReceiveTimeout = 4000;
+                    peer1.NoDelay = true;
+                    var s1 = peer1.GetStream();
+                    Hello(s1, new Wire(s1), "003.008", "smooth");
+                    PumpUntil(() => shell.Get<Image>("Screen").Source != null);
+                    Check(((BitmapSource)shell.Get<Image>("Screen").Source).Format == PixelFormats.Bgr565 &&
+                        shell.Get<Button>("ModeSwitch").Content.ToString().Contains("流畅"),
+                        "Connected initially in Smooth mode");
+
+                    var accept2 = listener.BeginAcceptTcpClient(null, null);
+                    shell.SwitchMode(DisplayMode.Balanced);
+                    PumpUntil(() => accept2.IsCompleted);
+                    using (var peer2 = listener.EndAcceptTcpClient(accept2))
+                    {
+                        peer2.ReceiveTimeout = 4000;
+                        peer2.NoDelay = true;
+                        var s2 = peer2.GetStream();
+                        Hello(s2, new Wire(s2), "003.008", "ok");
+                        PumpUntil(() => shell.Get<Image>("Screen").Source != null &&
+                            ((BitmapSource)shell.Get<Image>("Screen").Source).Format == PixelFormats.Bgr32);
+                        Check(shell.Get<Button>("ModeSwitch").Content.ToString().Contains("均衡"),
+                            "Live in-session mode switch reconnected to Balanced 32-bit without password prompt");
+                        Click("Disconnect");
                     }
                 }
             }

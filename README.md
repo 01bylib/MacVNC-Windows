@@ -1,4 +1,4 @@
-# MacVNC 1.1.0 · Connect to a Mac from Windows
+# MacVNC 1.2.0 · Connect to a Mac from Windows
 
 **English** · [Simplified Chinese](README.zh-CN.md)
 
@@ -8,7 +8,7 @@
 
 Requires Windows 10 or 11 x64 and .NET Framework 4.8 or a later 4.x runtime. Use a trusted LAN or managed VPN.
 
-MacVNC 1.1.0 uses Simplified Chinese. This guide translates the controls into English and shows where to find them on the [original connection screen](docs/home.png).
+MacVNC 1.2.0 uses Simplified Chinese. This guide translates the controls into English and shows where to find them on the [original connection screen](docs/home.png).
 
 ![English guide to the Mac address, port, account, and connection controls](docs/connection-guide.en.png)
 
@@ -26,7 +26,7 @@ Use Windows 10 or 11 (x64) with .NET Framework 4.8 or a later 4.x release. Open 
 
 ```powershell
 .\build.ps1
-.\dist\MacVNC-1.1.0.exe
+.\dist\MacVNC-1.2.0.exe
 ```
 
 The build script uses the C# compiler included with .NET Framework and produces a single executable. The repository excludes generated files in `dist`.
@@ -35,7 +35,7 @@ The build script uses the C# compiler included with .NET Framework and produces 
 
 1. On the Mac, install the latest security updates. Open **System Settings → General → Sharing**, turn on **Screen Sharing**, and click its info button. If you already use Remote Management, configure access there. macOS allows only one of these services at a time. See [Apple’s Screen Sharing guide](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac).
 2. Under **Allow access for**, make sure your Mac account has permission. **You don’t need a separate VNC password for the default login mode.** Use your Mac login password and preferably your [short account name](https://support.apple.com/guide/mac-help/if-you-forgot-your-user-or-account-name-mh35548/mac).
-3. On Windows, open `MacVNC-1.1.0.exe`. Click **Scan LAN** above **Mac address** to discover Macs with Screen Sharing enabled on your local network via mDNS, enter an IP address or hostname manually, or use **My Devices** to select a saved address. Leave **Port** at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port.
+3. On Windows, open `MacVNC-1.2.0.exe`. Click **Scan LAN** above **Mac address** to discover Macs with Screen Sharing enabled on your local network via mDNS, enter an IP address or hostname manually, or use **My Devices** to select a saved address. Leave **Port** at [TCP 5900](https://support.apple.com/guide/remote-desktop/tcp-and-udp-port-reference-apd0c903fec/mac) unless you use a custom port.
 4. Fill in **Username** and **Login password** with your Mac credentials. Click the green **Connect** button at the bottom of the form.
 
 **Connection security** — Mac account mode uses Apple Remote Desktop authentication (ARD, security type 30). It encrypts the login credentials. It does not verify the server’s identity or encrypt subsequent screen updates and keystrokes. Connect only to trusted devices over trusted networks. Prefer a VPN or a verified encrypted tunnel. Never expose port 5900 directly to the internet.
@@ -67,10 +67,11 @@ Hover over the frame rate to see the encoding, decoded updates per second, and w
 | Adjust scrolling | Click the wheel speed button (initially **4×**) in the toolbar to cycle through 1×, 2×, 4×, 6× and 8×. Supports both vertical and horizontal scroll wheels (`WM_MOUSEHWHEEL`). Small deltas from precision wheels accumulate. Distance depends on the Mac app. |
 | Copy and paste within macOS | Use left Ctrl+C and left Ctrl+V. Left Ctrl maps to Command by default. Right Ctrl remains Control. Clear **Ctrl → ⌘** in the toolbar to disable the mapping. |
 | Use Option or type in Chinese | Alt maps to Option. The client assumes a US keyboard layout. For Chinese text, switch the input source on the Mac. |
-| Adjust the display | The desktop fits the window by default. Click **Actual size** next to the wheel speed button to view individual pixels and scroll around the desktop. |
+| Switch display mode live | Click the mode menu (`Smooth ▾` / `Balanced ▾`) in the session toolbar to switch between Smooth, Balanced, Low bandwidth, and Compatible without re-entering your password. |
+| Adjust scaling clarity | Click **Sharp** / **Smooth** in the toolbar to toggle high-quality text scaling (`HighQuality`) vs bilinear scaling (`LowQuality`), or click **Actual size** for 1:1 pixels. |
 | Manage a session | F11 toggles full screen and keeps the toolbar visible. The red **Disconnect** button returns to the connection form. Esc cancels a pending connection. TCP KeepAlive helps detect silent disconnects. |
 
-MacVNC stores device names, addresses, ports, and view-only preferences in `%LOCALAPPDATA%\MacVNC\devices.json`. It never saves usernames or passwords to that file. Each window connects to one Mac at a time. Network discovery runs only when you click **Scan LAN**, and clipboard sync stays off unless you enable it in the toolbar.
+MacVNC stores device names, addresses, ports, and view-only preferences in `%LOCALAPPDATA%\MacVNC\devices.json`. Passwords are never saved there. Only when you explicitly check **Remember password** are credentials encrypted with Windows DPAPI (`CurrentUser` scope) into a separate local `devices.credentials.dat` file; unchecking or removing a device deletes its stored credential. Each window connects to one Mac at a time. Network discovery runs only when you click **Scan LAN**, and clipboard sync stays off unless you enable it in the toolbar.
 
 ## Troubleshooting
 

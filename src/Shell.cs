@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Security;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,7 +16,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("MacVNC")]
 [assembly: AssemblyDescription("Windows 远程桌面客户端")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacVNC
@@ -32,16 +33,18 @@ namespace MacVNC
 
         public Grid Root { get; private set; }
         AddressBook book;
+        CredentialVault vault;
         Device editing;
         bool editMode, legacy;
         string page = "Form";
         string previous;
         RfbClient session;
+        SessionAuth activeAuth;
         FramePacer pacer;
         int lanScanId;
         TextBox host, port, alias, username;
         PasswordBox password;
-        CheckBox remember, readOnly;
+        CheckBox remember, rememberSecret, readOnly;
         public T Get<T>(string name) where T : FrameworkElement { return (T)Root.FindName(name); }
         void ShowPart(string name, bool show)
         {
@@ -69,7 +72,7 @@ namespace MacVNC
 
         public Shell(string path)
         {
-            Title = "MacVNC 1.1.0";
+            Title = "MacVNC 1.2.0";
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = Math.Min(1060, SystemParameters.WorkArea.Width);
             Height = Math.Min(704, SystemParameters.WorkArea.Height);
@@ -95,7 +98,9 @@ namespace MacVNC
             username = Get<TextBox>("Username");
             password = Get<PasswordBox>("Secret");
             remember = Get<CheckBox>("Remember");
+            rememberSecret = Get<CheckBox>("RememberSecret");
             readOnly = Get<CheckBox>("ReadOnly");
+            vault = new CredentialVault(Path.ChangeExtension(path, ".credentials.dat"));
             try { book = new AddressBook(path); }
             catch
             {
@@ -142,12 +147,14 @@ namespace MacVNC
                 moveFlushTimer.Stop();
                 ClearRemoteCursor();
                 if (session != null) { session.Dispose(); session = null; }
+                if (activeAuth != null) { activeAuth.Dispose(); activeAuth = null; }
             };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.Key != Key.Escape) return;
                 if (Get<Popup>("LanPopup").IsOpen) { Get<Popup>("LanPopup").IsOpen = false; e.Handled = true; return; }
                 if (Get<Popup>("ShortcutPopup").IsOpen) { Get<Popup>("ShortcutPopup").IsOpen = false; e.Handled = true; return; }
+                if (Get<Popup>("ModePopup").IsOpen) { Get<Popup>("ModePopup").IsOpen = false; e.Handled = true; return; }
                 if (page == "Viewer" || Get<ComboBox>("Quality").IsDropDownOpen) return;
                 if (page == "Pending") EndSession("");
                 else if (page == "Help") Back();
@@ -168,7 +175,7 @@ namespace MacVNC
             Get<Grid>("Home").ColumnDefinitions[0].Width = new GridLength(art);
             ShowPart("Art", art > 0);
             Get<Grid>("Panel").Margin = new Thickness(w < 970 ? 26 : 38, 0, w < 970 ? 26 : 38, 0);
-            double barScale = Math.Min(1, width / 1110);
+            double barScale = Math.Min(1, width / 1240);
             Get<Grid>("Bar").LayoutTransform = new ScaleTransform(barScale, barScale);
         }
 
@@ -183,6 +190,7 @@ namespace MacVNC
             page = next;
             Get<Popup>("LanPopup").IsOpen = false;
             Get<Popup>("ShortcutPopup").IsOpen = false;
+            Get<Popup>("ModePopup").IsOpen = false;
             ShowPart("Home", next != "Viewer");
             foreach (string p in new [] { "Form", "Pending", "Library", "Help", "Viewer" })
                 ShowPart(p, p == next);
@@ -203,6 +211,7 @@ namespace MacVNC
             legacy = useVnc;
             username.Clear();
             AddressChanged();
+            rememberSecret.IsChecked = false;
             ShowPart("UserBlock", !editMode && !legacy);
             ShowPart("SwitchLogin", !editMode);
             LabelText("SwitchText", legacy ? "改用 Mac 账户" : "改用 VNC 密码");
@@ -245,9 +254,32 @@ namespace MacVNC
             ShowPart("CancelEdit", edit);
             foreach (var part in new [] { "Notice", "SecretBlock", "Remember", "ActionIcon", "Quality" }) ShowPart(part, !edit);
             Page("Form");
+            bool filledSecret = !edit && d != null && TryFillSavedCredential(d.Address);
             if (edit) alias.Focus();
+            else if (filledSecret) Get<Button>("Connect").Focus();
             else if (d != null) username.Focus();
             else host.Focus();
+        }
+
+        bool TryFillSavedCredential(string address)
+        {
+            if (vault == null || string.IsNullOrEmpty(address)) return false;
+            string savedUser;
+            SecureString savedSecret;
+            bool useLegacy = false;
+            if (!vault.TryLoad(address, false, out savedUser, out savedSecret))
+            {
+                if (!vault.TryLoad(address, true, out savedUser, out savedSecret)) return false;
+                useLegacy = true;
+            }
+            using (savedSecret)
+            {
+                if (legacy != useLegacy) SetLoginMode(useLegacy);
+                if (!useLegacy) username.Text = savedUser;
+                password.Password = CredentialVault.FromSecureString(savedSecret);
+                rememberSecret.IsChecked = true;
+                return true;
+            }
         }
 
         void Library()
@@ -261,7 +293,7 @@ namespace MacVNC
             if (book == null) return;
             try { book.Refresh(); }
             catch { LabelText("LibraryNote", "暂时无法读取设备文件，请稍后再试。"); return; }
-            LabelText("LibraryNote", "选择设备以填写连接地址。密码不会保存。");
+            LabelText("LibraryNote", "选择设备以填写连接地址。仅勾选「记住密码」的设备才会本机加密保存凭据。");
             ShowPart("Empty", book.Items.Count == 0);
             foreach (Device d in book.Items)
             {
@@ -274,7 +306,12 @@ namespace MacVNC
                 {
                     if (MessageBox.Show(this, "从本机移除 " + d.Address + "？", "移除设备",
                         MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-                    try { book.Update(d, null); Library(); }
+                    try
+                    {
+                        book.Update(d, null);
+                        if (vault != null) vault.RemoveAll(d.Address);
+                        Library();
+                    }
                     catch (ArgumentException ex) { LabelText("LibraryNote", ex.Message); }
                     catch { LabelText("LibraryNote", "无法移除设备，请检查本机文件权限。"); }
                 };
@@ -284,7 +321,8 @@ namespace MacVNC
                 var names = new StackPanel();
                 names.Children.Add(new TextBlock { Text = d.Name, FontSize = 16, Foreground = Brushes.White,
                     FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-                names.Children.Add(new TextBlock { Text = d.Address + (d.ReadOnly ? "   ·   仅查看" : ""),
+                bool hasCred = vault != null && vault.HasAny(d.Address);
+                names.Children.Add(new TextBlock { Text = d.Address + (d.ReadOnly ? "   ·   仅查看" : "") + (hasCred ? "   ·   已记住密码" : ""),
                     Margin = new Thickness(0,4,0,0), Foreground = (Brush)Root.Resources["Muted"],
                     FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis });
                 var choose = new Button { Content = names, HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -402,14 +440,20 @@ namespace MacVNC
             catch (ArgumentException e) { LabelText("Error", e.Message); return; }
             catch { LabelText("Error", "无法保存地址，请检查本机文件权限。"); return; }
 
+            SessionAuth auth = null;
             Login login;
             try
             {
                 using (var secret = password.SecurePassword)
-                    login = legacy ? (Login)new VncLogin(secret) : new MacLogin(username.Text, secret);
+                {
+                    auth = new SessionAuth(d, legacy, username.Text, secret,
+                        remember.IsChecked == true, rememberSecret.IsChecked == true);
+                    login = auth.CreateLogin();
+                }
             }
             catch (ArgumentException e)
             {
+                if (auth != null) auth.Dispose();
                 LabelText("Error", e.Message);
                 if (!legacy && (string.IsNullOrWhiteSpace(username.Text) || e.Message.StartsWith("用户名")))
                     username.Focus();
@@ -419,15 +463,34 @@ namespace MacVNC
 
             password.Clear();
             saveWarning = "";
+            if (activeAuth != null) activeAuth.Dispose();
+            activeAuth = auth;
             LabelText("Status", "正在连接…");
             LabelText("Target", d.Address);
             Page("Pending");
-            var current = new RfbClient((DisplayMode)Get<ComboBox>("Quality").SelectedIndex);
+            StartSession(auth, login, (DisplayMode)Get<ComboBox>("Quality").SelectedIndex, false);
+        }
+
+        static string ModeLabel(DisplayMode mode)
+        {
+            return mode == DisplayMode.Economy ? "省流" :
+                mode == DisplayMode.Smooth ? "流畅" :
+                mode == DisplayMode.Compatible ? "兼容" : "均衡";
+        }
+
+        void StartSession(SessionAuth auth, Login login, DisplayMode mode, bool switching)
+        {
+            var current = new RfbClient(mode);
             current.ClipboardEnabled = clipboardSync.IsChecked == true;
             session = current;
+            if (switching)
+            {
+                LabelText("Resolution", "正在切换至 " + ModeLabel(mode) + " 模式…");
+                UpdateModeButton(mode);
+            }
             current.Progress += message => Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (session == current) LabelText("Status", message);
+                if (session == current && page == "Pending") LabelText("Status", message);
             }));
             pacer = new FramePacer(Dispatcher, () =>
             {
@@ -435,14 +498,16 @@ namespace MacVNC
                 if (!current.Frames.TryPresent(TryDisplayFrame)) return false;
                 if (page == "Pending")
                 {
-                    if (remember.IsChecked == true && book != null)
+                    if (auth.SaveDevice && book != null)
                     {
-                        var existing = book.Find(d);
-                        if (existing != null) d.Name = existing.Name;
-                        try { book.Update(existing, d); }
+                        var existing = book.Find(auth.Device);
+                        if (existing != null) auth.Device.Name = existing.Name;
+                        try { book.Update(existing, auth.Device); }
                         catch { saveWarning = "未能保存设备，请检查本机文件权限。"; }
                     }
-                    StartViewer(d);
+                    try { auth.SaveTo(vault); }
+                    catch { saveWarning = "未能保存加密凭据，请检查本机权限。"; }
+                    StartViewer(auth.Device);
                 }
                 return true;
             });
@@ -460,7 +525,26 @@ namespace MacVNC
             {
                 if (session == current) EndSession(message);
             }));
-            current.Start(d, login);
+            current.Start(auth.Device, login);
+        }
+
+        internal void SwitchMode(DisplayMode nextMode)
+        {
+            Get<Popup>("ModePopup").IsOpen = false;
+            if (session == null || activeAuth == null || session.Mode == nextMode) return;
+            Login nextLogin;
+            try { nextLogin = activeAuth.CreateLogin(); }
+            catch { return; }
+            Get<ComboBox>("Quality").SelectedIndex = (int)nextMode;
+            ReleaseInput();
+            StopPacing();
+            RfbClient previousClient = session;
+            session = null;
+            previousClient.Dispose();
+            lastDrag = null;
+            ResetStats();
+            StartSession(activeAuth, nextLogin, nextMode, true);
+            screen.Focus();
         }
 
         void StopPacing()
@@ -476,6 +560,7 @@ namespace MacVNC
             StopViewer();
             if (session != null) session.Dispose();
             session = null;
+            if (activeAuth != null) { activeAuth.Dispose(); activeAuth = null; }
             Page("Form");
             LabelText("Error", string.IsNullOrEmpty(reason) ? saveWarning ?? "" : reason);
             password.Focus();

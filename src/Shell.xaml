@@ -327,7 +327,11 @@
             </Border>
           </StackPanel>
           <StackPanel x:Name="SecretBlock" Margin="0,16,0,0">
-            <TextBlock x:Name="SecretLabel" Text="登录密码" Style="{StaticResource Label}"/>
+            <Grid Margin="0,0,0,9">
+              <TextBlock x:Name="SecretLabel" Text="登录密码" Foreground="#D9E1EB" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <CheckBox x:Name="RememberSecret" HorizontalAlignment="Right" Content="记住密码" FontSize="12" IsChecked="False"
+                        ToolTip="使用 Windows DPAPI 仅限当前本机账户加密保存，不写入 devices.json，取消勾选可清除"/>
+            </Grid>
             <Border Style="{StaticResource Field}" Padding="13,0,6,0">
               <Grid>
                 <Path Stroke="#97A6BB" HorizontalAlignment="Left"
@@ -532,8 +536,31 @@
               </Border>
             </Popup>
           </Grid>
+          <Grid Margin="0,0,4,0">
+            <Button x:Name="ModeSwitch" Content="流畅 ▾" ToolTip="会话内一键切换画面模式，无需重输密码" AutomationProperties.Name="切换画面模式"/>
+            <Popup x:Name="ModePopup" PlacementTarget="{Binding ElementName=ModeSwitch}" Placement="Bottom"
+                   VerticalOffset="6" StaysOpen="False" AllowsTransparency="True">
+              <Border Background="#192331" BorderBrush="#394C60" BorderThickness="1" CornerRadius="10" Padding="5" Width="210">
+                <StackPanel>
+                  <Button x:Name="ModeSmooth" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="流畅" Foreground="White"/><TextBlock Text="16 位 · 默认" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ModeBalanced" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="均衡" Foreground="White"/><TextBlock Text="32 位全彩" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ModeEconomy" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="省流" Foreground="White"/><TextBlock Text="256 色" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                  <Button x:Name="ModeCompatible" HorizontalContentAlignment="Stretch" Padding="10,7">
+                    <Grid><TextBlock Text="兼容" Foreground="White"/><TextBlock Text="Hextile / Raw" HorizontalAlignment="Right" Foreground="#9CAABD" FontSize="12"/></Grid>
+                  </Button>
+                </StackPanel>
+              </Border>
+            </Popup>
+          </Grid>
           <Button x:Name="WheelSpeed" Content="滚轮 4×" MinWidth="75" Margin="0,0,4,0"
                   AutomationProperties.Name="滚轮速度" ToolTip="点击切换每格滚动次数 1 / 2 / 4 / 6 / 8，默认 4 倍"/>
+          <Button x:Name="SharpScale" Content="清晰" ToolTip="切换高质量文字缩放（清晰）与双线性缩放（平滑）" AutomationProperties.Name="缩放清晰度"/>
           <Button x:Name="Scale" Content="原始大小" ToolTip="切换适应窗口与原始像素"/>
           <Button x:Name="Refresh" ToolTip="立即请求完整画面刷新" AutomationProperties.Name="刷新画面">
             <Path Data="M16.5,10 A6.5,6.5 0 1 1 14.6,5.4 M16.5,2.8 V6.2 H13.1"/>
@@ -548,7 +575,7 @@
     <ScrollViewer x:Name="Viewport" Grid.Row="1" Background="#06090E" HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Disabled" Focusable="False" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
       <Image x:Name="Screen" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
-             Focusable="True" FocusVisualStyle="{x:Null}" RenderOptions.BitmapScalingMode="LowQuality"
+             Focusable="True" FocusVisualStyle="{x:Null}" RenderOptions.BitmapScalingMode="HighQuality"
              InputMethod.IsInputMethodEnabled="False"/>
     </ScrollViewer>
   </Grid>
