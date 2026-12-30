@@ -560,7 +560,7 @@
           </Grid>
           <Button x:Name="WheelSpeed" Content="滚轮 4×" MinWidth="75" Margin="0,0,4,0"
                   AutomationProperties.Name="滚轮速度" ToolTip="点击切换每格滚动次数 1 / 2 / 4 / 6 / 8，默认 4 倍"/>
-          <Button x:Name="SharpScale" Content="清晰" ToolTip="切换高质量文字缩放（清晰）与双线性缩放（平滑）" AutomationProperties.Name="缩放清晰度"/>
+          <Button x:Name="SharpScale" Content="平滑" ToolTip="当前为高速双线性缩放（平滑），点击切换高质量文字缩放（清晰）" AutomationProperties.Name="缩放清晰度"/>
           <Button x:Name="Scale" Content="原始大小" ToolTip="切换适应窗口与原始像素"/>
           <Button x:Name="Refresh" ToolTip="立即请求完整画面刷新" AutomationProperties.Name="刷新画面">
             <Path Data="M16.5,10 A6.5,6.5 0 1 1 14.6,5.4 M16.5,2.8 V6.2 H13.1"/>
@@ -575,7 +575,7 @@
     <ScrollViewer x:Name="Viewport" Grid.Row="1" Background="#06090E" HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Disabled" Focusable="False" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
       <Image x:Name="Screen" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
-             Focusable="True" FocusVisualStyle="{x:Null}" RenderOptions.BitmapScalingMode="HighQuality"
+             Focusable="True" FocusVisualStyle="{x:Null}" RenderOptions.BitmapScalingMode="LowQuality"
              InputMethod.IsInputMethodEnabled="False"/>
     </ScrollViewer>
   </Grid>

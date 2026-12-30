@@ -186,8 +186,13 @@ OK Early prefetch paused during active drag
 OK Request sent after drag band decode
 OK Request sent after companion body
 OK Split horizontal drag band coalesced with companion body into one frame
-OK Post-drag targeted non-incremental cleanup covers drag bounds with margin
+OK No unsolicited post-drag non-incremental request emitted
 OK Manual full refresh requests entire screen
+OK First extra response absorbed without spawning extra request
+OK Single incremental request resumed after absorbing extra response
+OK No duplicate in-flight request loop leaked
+OK Second manual full refresh sent
+OK Pull watchdog restores incremental loop after coalesced response
 OK No extra waiting outside drags
 OK Complete drag desktop is immediately eligible
 OK Small drag damage alone bypasses waiting
@@ -249,9 +254,9 @@ OK DPAPI vault contains no plaintext credentials
 OK DPAPI vault decrypts saved credential
 OK DPAPI vault preserves UTF-8 secret
 OK DPAPI vault purges deleted device credentials
-OK Sharp scaling enabled by default
-OK Toggle scaling to smooth bilinear
-OK Toggle scaling back to sharp
+OK Fast bilinear scaling enabled by default
+OK Toggle scaling to sharp HighQuality
+OK Toggle scaling back to smooth bilinear
 OK Negotiation 003.008
 OK Selected password type
 OK VNC authentication fixture
@@ -269,6 +274,15 @@ OK Requested BGR32
 OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
 OK Initial frame request
 OK Live in-session mode switch reconnected to Balanced 32-bit without password prompt
+OK Negotiation 003.008
+OK Selected password type
+OK VNC authentication fixture
+OK Share existing session
+OK RGB565 negotiated
+OK ZRLE prioritized over Zlib with Cursor, CompressionLevel 1, DesktopSize and ContinuousUpdates
+OK Initial frame request
+OK Next request received before pixel payload
+OK Unexpected disconnect auto-refills remembered DPAPI password
 OK Negotiation 003.008
 OK Selected password type
 OK VNC authentication fixture
@@ -328,4 +342,4 @@ OK WPF BGR233 primary colors
 OK Odd-width BGR233 Zlib frame
 OK Indexed8 partial CopyRect
 OK Clear session metrics on disconnect economy
-PASS 330 checks
+PASS 344 checks

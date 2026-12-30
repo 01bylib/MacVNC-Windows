@@ -32,7 +32,7 @@ namespace MacVNC
     internal sealed partial class Shell
     {
         readonly Dictionary<Key, uint> down = new Dictionary<Key, uint>();
-        bool fullscreen, actualPixels, sharpScaling = true;
+        bool fullscreen, actualPixels, sharpScaling = false;
         WindowState restoreState;
         Image screen;
         ScrollViewer viewport;
@@ -153,10 +153,9 @@ namespace MacVNC
                 {
                     BeginDrag();
                 }
-                // Keep the newest drag coordinates available to a pipelined request.
-                // A slow previous pixel transfer must not stall fresh pointer input.
-                int intervalMs = buttons == 0 ? 12 : session.LowLatency ? 8 :
-                    Math.Max(16, Math.Min(50, session.LastUpdateMs / 2));
+                // Adapt drag pointer frequency to link speed (60 Hz on fast LAN, down to ~22 Hz on slow links).
+                int intervalMs = buttons == 0 ? 12 :
+                    Math.Max(16, Math.Min(45, session.LastUpdateMs / 2));
                 long delay;
                 if (pointerThrottle.Move(Stopwatch.GetTimestamp(), lastX, lastY, buttons, out delay, intervalMs))
                 {

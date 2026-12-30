@@ -16,6 +16,7 @@ namespace MacVNC
     {
         readonly object sync = new object();
         readonly object dragGate = new object();
+        readonly object requestGate = new object();
         readonly Outbox output = new Outbox();
         public readonly FrameMailbox Frames = new FrameMailbox();
         public readonly DisplayMode Mode;
@@ -40,16 +41,16 @@ namespace MacVNC
         static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
         volatile bool dragging;
         volatile int dragGesture;
-        bool cleanupArmed, dragBoundsValid;
-        int dragX1, dragY1, dragX2, dragY2;
-        Timer cleanupTimer;
+        int inFlightRequests;
+        long updateGeneration, watchdogGen;
+        Timer pullWatchdog;
         public RfbClient(DisplayMode mode = DisplayMode.Smooth) { Mode = mode; }
         volatile bool closed;
         TcpClient client;
         NetworkStream network;
         Wire input;
         Framebuffer frame;
-        string sendFailure;
+        volatile string sendFailure;
         public event Action Updated;
         public event Action<RemoteCursor> CursorUpdated;
         public event Action<string> ClipboardReceived;
@@ -77,7 +78,7 @@ namespace MacVNC
                 Handshake(login);
                 if (Progress != null) Progress("正在接收桌面…");
                 new Thread(WriteLoop) { IsBackground = true, Name = "VNC writer" }.Start();
-                Request(false);
+                SendPullRequest(false);
                 bool received = false;
                 var batch = new UpdateBatch(Stopwatch.Frequency, LowLatency);
                 Func<bool> stopWaiting = () => closed || !dragging;
@@ -126,7 +127,7 @@ namespace MacVNC
                     : "无法连接，请检查地址、端口和 Mac 的屏幕共享。";
             }
             catch (EndOfStreamException) { reason = "远端已结束连接，请检查 Mac 的屏幕共享设置。"; }
-            catch (IOException) { reason = "网络连接中断或超时，请检查网络后重试。"; }
+            catch (IOException e) { reason = FormatIoFailure(e, false); }
             catch (CryptographicException) { reason = login is MacLogin
                 ? "Mac 账户密钥协商失败，请检查系统加密策略和共享服务。"
                 : "系统无法使用此 VNC 密码，请在 Mac 上更换独立密码。"; }
@@ -159,7 +160,7 @@ namespace MacVNC
                     client = new TcpClient(ip.AddressFamily)
                     {
                         NoDelay = true,
-                        SendTimeout = 6000,
+                        SendTimeout = 15000,
                         ReceiveTimeout = 15000,
                         ReceiveBufferSize = 524288,
                         SendBufferSize = 65536
@@ -261,8 +262,8 @@ namespace MacVNC
             input.Byte();
             int count = input.U16();
             long start = Stopwatch.GetTimestamp();
-            bool requested = continuous;
-            bool allowPrefetch = LowLatency ||
+            bool consumed = continuous;
+            bool allowPrefetch = (LowLatency && lastUpdateMs < 40) ||
                 (Mode == DisplayMode.Balanced && !dragging && lastUpdateMs < 20);
             long firstHeader = 0;
             bool hasPixels = false;
@@ -276,9 +277,21 @@ namespace MacVNC
                     if (!batch.Pending && !hasPixels) Frames.BeforeDecode(frame);
                     batch.Reset();
                     frame.Resize(w, h);
-                    ResetDragTracking();
-                    if (continuous) EnableContinuous();
-                    Request(false);
+                    if (continuous)
+                    {
+                        EnableContinuous();
+                        Request(false);
+                    }
+                    else
+                    {
+                        lock (requestGate)
+                        {
+                            updateGeneration++;
+                            inFlightRequests = 1;
+                            CancelWatchdogLocked();
+                        }
+                        Request(false);
+                    }
                     // Keep the last picture until actual pixels arrive for the new size.
                     return false;
                 }
@@ -293,12 +306,12 @@ namespace MacVNC
                 }
                 if (Mode == DisplayMode.Compatible && (encoding == 6 || encoding == 16))
                     throw new InvalidDataException("远端使用了未协商的编码。");
-                // Smooth overlaps one incremental request with the current payload,
-                // even while dragging. No extra polls when server push is active.
-                if (!requested && allowPrefetch)
+                // Smooth overlaps one incremental request with the current payload on fast links.
+                // On slow links or after an extra refresh, wait/absorb so requests never multiply.
+                if (!consumed && allowPrefetch)
                 {
-                    Request(true);
-                    requested = true;
+                    consumed = true;
+                    if (ConsumeAndNeedNextRequest()) Request(true);
                 }
                 if (!hasPixels)
                 {
@@ -320,7 +333,7 @@ namespace MacVNC
                 LastEncoding = encoding == 16 ? "ZRLE" : encoding == 6 ? "Zlib" :
                     encoding == 5 ? "Hextile" : encoding == 1 ? "CopyRect" : "Raw";
             }
-            if (!requested) Request(true);
+            if (!consumed && ConsumeAndNeedNextRequest()) Request(true);
             if (hasPixels)
             {
                 long elapsed = Stopwatch.GetTimestamp() - start;
@@ -330,103 +343,94 @@ namespace MacVNC
                     frame.Changes[0].Height == frame.Height;
                 batch.Add(Stopwatch.GetTimestamp(), dragging, minX, minY, maxX - minX, maxY - minY,
                     full, firstHeader, dragGesture);
-                RecordDragRegion(minX, minY, maxX, maxY);
             }
             return hasPixels;
         }
 
-        void ResetDragTracking()
+        void SendPullRequest(bool incremental)
         {
-            lock (dragGate)
+            lock (requestGate)
             {
-                cleanupArmed = false;
-                dragBoundsValid = false;
-                if (cleanupTimer != null) cleanupTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                inFlightRequests++;
+                CancelWatchdogLocked();
+            }
+            Request(incremental);
+        }
+
+        bool ConsumeAndNeedNextRequest()
+        {
+            if (continuous) return false;
+            lock (requestGate)
+            {
+                updateGeneration++;
+                if (inFlightRequests > 0) inFlightRequests--;
+                if (inFlightRequests == 0)
+                {
+                    CancelWatchdogLocked();
+                    inFlightRequests = 1;
+                    return true;
+                }
+                // Server still has >=1 request in flight (e.g. from RequestFullRefresh).
+                // Absorb this update without spawning another loop; arm a one-shot watchdog
+                // in case the server coalesced both requests into one update (RFC 6143 §7.5.3).
+                ArmWatchdogLocked(updateGeneration);
+                return false;
             }
         }
 
-        void RecordDragRegion(int x1, int y1, int x2, int y2)
+        void ArmWatchdogLocked(long expectedGen)
         {
-            if (!dragging && !cleanupArmed) return;
-            lock (dragGate)
+            watchdogGen = expectedGen;
+            if (pullWatchdog == null)
+                pullWatchdog = new Timer(OnPullWatchdog, null, 250, Timeout.Infinite);
+            else
+                pullWatchdog.Change(250, Timeout.Infinite);
+        }
+
+        void CancelWatchdogLocked()
+        {
+            if (pullWatchdog != null) pullWatchdog.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+
+        void OnPullWatchdog(object state)
+        {
+            bool send = false;
+            lock (requestGate)
             {
-                if (!dragging && !cleanupArmed) return;
-                if (!dragBoundsValid)
-                {
-                    dragX1 = x1; dragY1 = y1; dragX2 = x2; dragY2 = y2;
-                    dragBoundsValid = true;
-                }
-                else
-                {
-                    if (x1 < dragX1) dragX1 = x1;
-                    if (y1 < dragY1) dragY1 = y1;
-                    if (x2 > dragX2) dragX2 = x2;
-                    if (y2 > dragY2) dragY2 = y2;
-                }
-                // If a large trailing drag update arrives right after MouseUp, give it a brief
-                // settle window before issuing the targeted cleanup refresh.
-                if (cleanupArmed && !dragging && (long)(x2 - x1) * (y2 - y1) >= 10000L && cleanupTimer != null)
-                    cleanupTimer.Change(120, Timeout.Infinite);
+                if (closed || continuous || frame == null || updateGeneration != watchdogGen || inFlightRequests <= 0)
+                    return;
+                inFlightRequests = 1;
+                send = true;
             }
+            if (send) Request(true);
         }
 
         public void SetDragging(bool active, bool scheduleCleanup = false)
         {
             lock (dragGate)
             {
-                if (active)
-                {
-                    dragGesture++;
-                    dragging = true;
-                    cleanupArmed = false;
-                    dragBoundsValid = false;
-                    if (cleanupTimer != null) cleanupTimer.Change(Timeout.Infinite, Timeout.Infinite);
-                    return;
-                }
-                dragging = false;
-                if (!scheduleCleanup || closed || frame == null)
-                {
-                    cleanupArmed = false;
-                    if (cleanupTimer != null) cleanupTimer.Change(Timeout.Infinite, Timeout.Infinite);
-                    return;
-                }
-                cleanupArmed = true;
-                if (cleanupTimer == null)
-                    cleanupTimer = new Timer(RunDragCleanup, null, 150, Timeout.Infinite);
-                else
-                    cleanupTimer.Change(150, Timeout.Infinite);
+                if (active) dragGesture++;
+                dragging = active;
             }
-        }
-
-        void RunDragCleanup(object state)
-        {
-            int x = 0, y = 0, w = 0, h = 0;
-            lock (dragGate)
-            {
-                if (closed || dragging || !cleanupArmed || frame == null || !dragBoundsValid)
-                {
-                    cleanupArmed = false;
-                    return;
-                }
-                const int Margin = 128;
-                int fw = frame.Width, fh = frame.Height;
-                x = Math.Max(0, dragX1 - Margin);
-                y = Math.Max(0, dragY1 - Margin);
-                int right = Math.Min(fw, dragX2 + Margin);
-                int bottom = Math.Min(fh, dragY2 + Margin);
-                w = right - x;
-                h = bottom - y;
-                cleanupArmed = false;
-                dragBoundsValid = false;
-            }
-            if (w > 0 && h > 0 && !closed)
-                RequestRegion(false, x, y, w, h);
         }
 
         public void RequestFullRefresh()
         {
-            var current = frame;
+            Framebuffer current = frame;
             if (closed || current == null) return;
+            if (continuous)
+            {
+                RequestRegion(false, 0, 0, current.Width, current.Height);
+                return;
+            }
+            lock (requestGate)
+            {
+                if (closed || continuous || frame == null) return;
+                if (inFlightRequests >= 2) return;
+                current = frame;
+                inFlightRequests++;
+                CancelWatchdogLocked();
+            }
             RequestRegion(false, 0, 0, current.Width, current.Height);
         }
 
@@ -444,6 +448,11 @@ namespace MacVNC
             else if (continuous)
             {
                 continuous = false;
+                lock (requestGate)
+                {
+                    inFlightRequests = 1;
+                    CancelWatchdogLocked();
+                }
                 Request(true);
             }
         }
@@ -452,6 +461,11 @@ namespace MacVNC
         {
             int w = frame.Width, h = frame.Height;
             continuous = true;
+            lock (requestGate)
+            {
+                inFlightRequests = 0;
+                CancelWatchdogLocked();
+            }
             Enqueue(new byte[] { 150, 1, 0,0,0,0,
                 (byte)(w >> 8), (byte)w, (byte)(h >> 8), (byte)h });
         }
@@ -483,8 +497,8 @@ namespace MacVNC
                 socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
                 byte[] config = new byte[12];
                 BitConverter.GetBytes(1u).CopyTo(config, 0);
-                BitConverter.GetBytes(30000u).CopyTo(config, 4);
-                BitConverter.GetBytes(5000u).CopyTo(config, 8);
+                BitConverter.GetBytes(60000u).CopyTo(config, 4);
+                BitConverter.GetBytes(10000u).CopyTo(config, 8);
                 socket.IOControl(IOControlCode.KeepAliveValues, config, null);
             }
             catch { }
@@ -575,6 +589,20 @@ namespace MacVNC
             Dispose();
         }
 
+        static string FormatIoFailure(Exception e, bool sending)
+        {
+            SocketException se = e as SocketException ?? (e == null ? null : e.InnerException as SocketException);
+            if (se != null)
+            {
+                if (se.SocketErrorCode == SocketError.TimedOut)
+                    return sending ? "发送操作超时，连接可能发生拥塞或中断，请重试。" : "网络连接超时，请检查 Mac 和局域网后重试。";
+                if (se.SocketErrorCode == SocketError.ConnectionReset || se.SocketErrorCode == SocketError.ConnectionAborted)
+                    return "远端 Mac 主动中断了连接（" + se.SocketErrorCode + "），请检查屏幕共享状态后重试。";
+                return "网络连接中断（" + se.SocketErrorCode + "），请检查网络后重试。";
+            }
+            return "网络连接中断或超时，请检查网络后重试。";
+        }
+
         void WriteLoop()
         {
             try
@@ -588,7 +616,11 @@ namespace MacVNC
                     else network.Write(batch, 0, n);
                 }
             }
-            catch (Exception) { Dispose(); }
+            catch (Exception e)
+            {
+                if (!closed && sendFailure == null) sendFailure = FormatIoFailure(e, true);
+                Dispose();
+            }
         }
 
         public void Dispose()
@@ -603,8 +635,11 @@ namespace MacVNC
             lock (dragGate)
             {
                 dragging = false;
-                cleanupArmed = false;
-                if (cleanupTimer != null) { cleanupTimer.Dispose(); cleanupTimer = null; }
+            }
+            lock (requestGate)
+            {
+                inFlightRequests = 0;
+                if (pullWatchdog != null) { pullWatchdog.Dispose(); pullWatchdog = null; }
             }
         }
     }

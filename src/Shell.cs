@@ -16,7 +16,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("MacVNC")]
 [assembly: AssemblyDescription("Windows 远程桌面客户端")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacVNC
@@ -72,7 +72,7 @@ namespace MacVNC
 
         public Shell(string path)
         {
-            Title = "MacVNC 1.2.0";
+            Title = "MacVNC 1.2.1";
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = Math.Min(1060, SystemParameters.WorkArea.Width);
             Height = Math.Min(704, SystemParameters.WorkArea.Height);
@@ -554,16 +554,27 @@ namespace MacVNC
             pacer = null;
         }
 
+        static bool IsAuthFailure(string reason)
+        {
+            return !string.IsNullOrEmpty(reason) &&
+                (reason.Contains("验证失败") || reason.Contains("ARD 30") || reason.Contains("密码"));
+        }
+
         public void EndSession(string reason)
         {
+            string lastAddress = activeAuth != null ? activeAuth.Device.Address : null;
+            bool hadSavedSecret = activeAuth != null && activeAuth.SaveSecret;
             StopPacing();
             StopViewer();
             if (session != null) session.Dispose();
             session = null;
             if (activeAuth != null) { activeAuth.Dispose(); activeAuth = null; }
             Page("Form");
+            bool refilled = !string.IsNullOrEmpty(lastAddress) && hadSavedSecret && !IsAuthFailure(reason) &&
+                TryFillSavedCredential(lastAddress);
             LabelText("Error", string.IsNullOrEmpty(reason) ? saveWarning ?? "" : reason);
-            password.Focus();
+            if (refilled) Get<Button>("Connect").Focus();
+            else password.Focus();
         }
     }
 }

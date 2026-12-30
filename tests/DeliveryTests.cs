@@ -325,15 +325,29 @@ namespace MacVNC
                         Check(publishCount == 1 && topPixel == 77 && bottomPixel == 88,
                             "Split horizontal drag band coalesced with companion body into one frame");
 
-                        // End drag -> verify targeted post-drag non-incremental cleanup arrives automatically
-                        // Drag bounds were (100,100)..(500,500), +128 margin clamped to 800x600 -> (0,0,628,600)
+                        // End drag -> no unsolicited post-drag non-incremental request storm.
                         client.SetDragging(false, true);
-                        Expect(wire, new byte[] { 3,0, 0,0, 0,0, 2,116, 2,88 },
-                            "Post-drag targeted non-incremental cleanup covers drag bounds with margin");
+                        bool unsolicitedAfterDrag = peer.Client.Poll(220000, SelectMode.SelectRead);
+                        Check(!unsolicitedAfterDrag, "No unsolicited post-drag non-incremental request emitted");
 
-                        // Manual full refresh
+                        // Manual full refresh while 1 incremental request is already in flight:
+                        // must not multiply concurrent request loops.
                         client.RequestFullRefresh();
+                        client.RequestFullRefresh(); // ignored while another manual refresh is in flight
                         Expect(wire, new byte[] { 3,0, 0,0, 0,0, 3,32, 2,88 }, "Manual full refresh requests entire screen");
+
+                        // Server answers both requests (non-coalescing): first response is absorbed, second emits only ONE incremental request.
+                        Send(stream, 0,0,0,1, 0,0,0,0,0,1,0,1, 0,0,0,0, 11,0,0,0);
+                        Check(!peer.Client.Poll(80000, SelectMode.SelectRead), "First extra response absorbed without spawning extra request");
+                        Send(stream, 0,0,0,1, 0,1,0,0,0,1,0,1, 0,0,0,0, 22,0,0,0);
+                        Expect(wire, new byte[] { 3,1, 0,0, 0,0, 3,32, 2,88 }, "Single incremental request resumed after absorbing extra response");
+                        Check(!peer.Client.Poll(80000, SelectMode.SelectRead), "No duplicate in-flight request loop leaked");
+
+                        // Server coalesces both requests into one response: pull watchdog restores single incremental loop after ~250 ms.
+                        client.RequestFullRefresh();
+                        Expect(wire, new byte[] { 3,0, 0,0, 0,0, 3,32, 2,88 }, "Second manual full refresh sent");
+                        Send(stream, 0,0,0,1, 0,2,0,0,0,1,0,1, 0,0,0,0, 33,0,0,0);
+                        Expect(wire, new byte[] { 3,1, 0,0, 0,0, 3,32, 2,88 }, "Pull watchdog restores incremental loop after coalesced response");
                     }
                 }
             }
@@ -747,15 +761,16 @@ namespace MacVNC
             }
             finally { if (File.Exists(vaultPath)) File.Delete(vaultPath); }
 
-            // Sharp vs smooth scaling toggle.
+            // Fast bilinear scaling enabled by default, with toggle to sharp HighQuality.
             var screenEl = shell.Get<Image>("Screen");
-            Check(RenderOptions.GetBitmapScalingMode(screenEl) == BitmapScalingMode.HighQuality, "Sharp scaling enabled by default");
-            Click("SharpScale");
             Check(RenderOptions.GetBitmapScalingMode(screenEl) == BitmapScalingMode.LowQuality &&
-                shell.Get<Button>("SharpScale").Content.ToString() == "平滑", "Toggle scaling to smooth bilinear");
+                shell.Get<Button>("SharpScale").Content.ToString() == "平滑", "Fast bilinear scaling enabled by default");
             Click("SharpScale");
             Check(RenderOptions.GetBitmapScalingMode(screenEl) == BitmapScalingMode.HighQuality &&
-                shell.Get<Button>("SharpScale").Content.ToString() == "清晰", "Toggle scaling back to sharp");
+                shell.Get<Button>("SharpScale").Content.ToString() == "清晰", "Toggle scaling to sharp HighQuality");
+            Click("SharpScale");
+            Check(RenderOptions.GetBitmapScalingMode(screenEl) == BitmapScalingMode.LowQuality &&
+                shell.Get<Button>("SharpScale").Content.ToString() == "平滑", "Toggle scaling back to smooth bilinear");
 
             // End-to-end live mode switch inside Viewer (Smooth 16-bit -> Balanced 32-bit without re-entering password).
             var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -796,6 +811,43 @@ namespace MacVNC
                             "Live in-session mode switch reconnected to Balanced 32-bit without password prompt");
                         Click("Disconnect");
                     }
+                }
+
+                // Unexpected disconnect auto-refills remembered DPAPI password for one-click reconnect.
+                int refillPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+                string refillAddr = "127.0.0.1:" + refillPort;
+                string testVaultPath = Path.ChangeExtension(data, ".credentials.dat");
+                try
+                {
+                    var accept3 = listener.BeginAcceptTcpClient(null, null);
+                    shell.Get<ComboBox>("Quality").SelectedIndex = 1;
+                    shell.Get<TextBox>("Port").Text = refillPort.ToString();
+                    shell.Get<PasswordBox>("Secret").Password = "password";
+                    shell.Get<CheckBox>("Remember").IsChecked = false;
+                    shell.Get<CheckBox>("RememberSecret").IsChecked = true;
+                    Click("Connect");
+                    PumpUntil(() => accept3.IsCompleted);
+                    using (var peer3 = listener.EndAcceptTcpClient(accept3))
+                    {
+                        peer3.ReceiveTimeout = 4000;
+                        peer3.NoDelay = true;
+                        var s3 = peer3.GetStream();
+                        Hello(s3, new Wire(s3), "003.008", "smooth");
+                        PumpUntil(() => shell.Get<Image>("Screen").Source != null &&
+                            shell.Get<Grid>("Viewer").Visibility == Visibility.Visible);
+                    }
+                    PumpUntil(() => shell.Get<StackPanel>("Form").Visibility == Visibility.Visible);
+                    Check(shell.Get<TextBlock>("Error").Text.Contains("连接") &&
+                        shell.Get<PasswordBox>("Secret").Password == "password" &&
+                        shell.Get<CheckBox>("RememberSecret").IsChecked == true,
+                        "Unexpected disconnect auto-refills remembered DPAPI password");
+                }
+                finally
+                {
+                    new CredentialVault(testVaultPath).RemoveAll(refillAddr);
+                    shell.Get<CheckBox>("RememberSecret").IsChecked = false;
+                    shell.Get<PasswordBox>("Secret").Password = "";
+                    if (File.Exists(testVaultPath)) File.Delete(testVaultPath);
                 }
             }
             finally { listener.Stop(); }
